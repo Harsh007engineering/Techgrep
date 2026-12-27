@@ -1,0 +1,241 @@
+.visualizer {
+  container: xray / inline-size;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  letter-spacing: -0.01em;
+  font-size: 14px;
+}
+.xray-heading,
+.x-controls,
+.wave-trace {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.xray-heading {
+  background: var(--bg);
+  padding: 15px 17px;
+  border-bottom: 1px solid var(--line);
+}
+.xray-heading > svg {
+  color: var(--accent);
+}
+.xray-heading strong {
+  font: 650 15px var(--font-sans);
+  letter-spacing: -0.025em;
+}
+.xray-heading button {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.xray-heading button:hover {
+  color: var(--accent);
+}
+.xray-body {
+  padding: 20px;
+}
+.experiment-box {
+  background: var(--bg);
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  padding: 14px;
+  margin-bottom: 17px;
+  font-size: 13px;
+}
+.experiment-box .x-controls {
+  margin-bottom: 10px;
+}
+.experiment-box .x-controls:last-child {
+  margin-bottom: 0;
+}
+.experiment-box code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.experiment-box output {
+  color: var(--accent);
+  font-weight: 600;
+}
+.timing-line {
+  display: grid;
+  align-items: center;
+  gap: 10px;
+  grid-template-columns: 60px minmax(80px, 1fr) minmax(80px, 1fr);
+  margin-block: 10px;
+  font-size: 12px;
+}
+.timing-line > div {
+  position: relative;
+  height: 8px;
+  background: var(--line);
+  border-radius: 8px;
+}
+.timing-line i,
+.timing-line span {
+  position: absolute;
+  top: -3px;
+  height: 14px;
+  width: 3px;
+  background: var(--accent);
+  border-radius: 4px;
+}
+.timing-line span {
+  height: 8px;
+  top: 0;
+}
+.buffer-strip {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+.buffer-strip b {
+  font: 500 12px var(--mono);
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  border: 1px dashed var(--border);
+}
+.buffer-strip .filled {
+  background: var(--tint);
+  color: var(--accent);
+  border: 1px solid currentColor;
+}
+.buffer-strip .extra {
+  background: var(--red-bg);
+  color: var(--red);
+  border: 1px solid currentColor;
+}
+@container xray (max-width:480px) {
+  .timing-line {
+    grid-template-columns: 58px minmax(0, 1fr);
+  }
+  .timing-line code:last-child {
+    grid-column: 2;
+  }
+  .experiment-box label {
+    flex-wrap: wrap;
+  }
+  .experiment-box input[type='range'] {
+    max-width: 110px;
+  }
+}
+.experiment-box .x-note {
+  display: block;
+  margin: 5px 0 0;
+}
+.experiment-box .example-label {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.experiment-box input[type='email'] {
+  background: var(--surface);
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  max-width: 100%;
+  font-size: 14px;
+}
+.x-controls {
+  gap: 10px 18px;
+  margin-bottom: 18px;
+}
+.x-controls label {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  font-size: 13px;
+  cursor: pointer;
+}
+.x-controls input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+}
+.event-box {
+  padding: 15px 26px 26px;
+  border: 2px solid var(--border);
+  border-radius: 13px;
+  background: var(--wash);
+  color: var(--muted);
+  transition:
+    background 0.25s,
+    border-color 0.25s;
+  cursor: pointer;
+}
+.event-box:hover {
+  border-color: var(--accent);
+}
+.event-box.lit {
+  border-color: var(--accent);
+  background: var(--selected);
+  color: var(--accent);
+}
+.event-box button {
+  font: 500 13px var(--mono);
+  padding-bottom: 11px;
+}
+.event-box .event-box {
+  background: var(--surface);
+}
+.event-box .event-box.lit {
+  background: var(--tint);
+}
+.event-box .event-box .event-box {
+  padding: 18px;
+  text-align: center;
+}
+.event-box .event-box .event-box button {
+  background: var(--accent);
+  color: var(--surface);
+  padding: 10px 20px;
+  border-radius: 8px;
+}
+.wave-trace {
+  min-height: 40px;
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 15px;
+}
+.wave-trace span {
+  padding: 6px 10px;
+  background: var(--wash);
+  border-radius: 6px;
+  font: 400 12px var(--mono);
+}
+.wave-trace span.active {
+  background: var(--tint);
+  color: var(--accent);
+}
+.x-note {
+  font-size: 13px;
+  color: var(--secondary);
+  margin-top: 12px;
+  line-height: 1.6;
+}
+@container xray (max-width:550px) {
+  .xray-body {
+    padding: 14px;
+  }
+  .event-box,
+  .event-box .event-box .event-box {
+    padding: 12px;
+  }
+  .event-box .event-box .event-box button {
+    padding: 9px;
+    font-size: 12px;
+  }
+  .xray-heading {
+    padding: 12px;
+  }
+  .xray-heading strong {
+    font-size: 14px;
+  }
+}

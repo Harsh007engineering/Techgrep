@@ -1,0 +1,690 @@
+.xray-body :is(select, input:not([type='checkbox'], [type='range']), textarea) {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 7px 9px;
+  font-size: 13px;
+  min-width: 0;
+}
+.xray-body input[type='range'] {
+  width: 100%;
+  cursor: ew-resize;
+}
+.xray-body :is(label, input) {
+  min-width: 0;
+}
+.xray-body label:has(input:not([type='checkbox'], [type='range'])) {
+  flex: 1;
+  min-width: min(180px, 100%);
+}
+.x-controls button,
+.x-sub button,
+.program button,
+.belt button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 11px;
+  font-size: 13px;
+  font-weight: 530;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 8px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.x-controls button:enabled:hover,
+.x-sub button:hover,
+.program button:hover,
+.belt button:hover,
+.xray-body button.picked {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--tint);
+}
+.x-controls button svg,
+.x-sub button svg {
+  width: 15px;
+  height: 15px;
+}
+.x-controls .go,
+.x-controls .go:enabled:hover {
+  color: white;
+  background: #225aea;
+  border-color: #2453cd;
+}
+.x-controls.chips {
+  gap: 7px;
+  margin: 14px 0;
+}
+.x-controls.chips button {
+  font-size: 12px;
+  padding: 6px 9px;
+}
+.x-sub,
+.console-line,
+.repo-files,
+.commit-details,
+.render-card > div,
+.sliders label,
+.breakpoints,
+.trace-line,
+.trace-line > div,
+.handshake,
+.git-bins b,
+.pr > strong {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.x-sub,
+.console-line,
+.render-card > div,
+.sliders label,
+.handshake {
+  justify-content: space-between;
+}
+.x-help {
+  border-top: 1px solid var(--line);
+  color: var(--secondary);
+  font-size: 13px;
+  padding-top: 15px;
+  margin-top: 17px;
+}
+.x-help p {
+  margin-top: 10px;
+}
+.x-help .x-controls {
+  margin-top: 14px;
+}
+.x-note.warning {
+  color: var(--red);
+}
+.sliders,
+.program,
+.render-tree,
+.document-line,
+.machine,
+.git-bins {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 15px;
+}
+.sliders label {
+  font-weight: 550;
+  font-size: 13px;
+}
+.sliders output {
+  color: var(--accent);
+  font: 500 12px var(--mono);
+}
+.breakpoints {
+  margin: 15px 0;
+  gap: 5px;
+}
+.breakpoints span,
+.compiled span,
+.trace-line span {
+  font: 500 11.5px var(--mono);
+  background: var(--wash);
+  color: var(--muted);
+  padding: 5px 7px;
+  border-radius: 5px;
+}
+.breakpoints .on,
+.compiled .on {
+  background: var(--tint);
+  color: var(--accent);
+}
+.physics-stage {
+  background-image: radial-gradient(var(--grid) 1px, transparent 1px);
+  background-size: 15px 15px;
+  border-radius: 10px;
+  background-color: var(--bg);
+  overflow: hidden;
+  display: flex;
+  justify-content: center;
+  padding: 14px 19px;
+  position: relative;
+}
+.viewport {
+  position: absolute;
+  top: 14px;
+  transform-origin: top center;
+  border: 2px dashed var(--border);
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+  border-radius: 10px;
+}
+.viewport > span {
+  position: absolute;
+  left: 12px;
+  top: 9px;
+  font: 400 13px var(--mono);
+  color: var(--muted);
+}
+.physics-stage .drag {
+  position: absolute;
+  top: 50%;
+  right: -13px;
+  transform: translateY(-50%);
+  background: var(--accent);
+  color: var(--surface);
+  border-radius: 8px;
+  height: 54px;
+  touch-action: none;
+  cursor: ew-resize;
+  z-index: 1;
+}
+.physics-stage .inner-drag {
+  right: -11px;
+  top: 0;
+  background: var(--green);
+  height: 41px;
+}
+.contain {
+  position: absolute;
+  left: 50%;
+  top: 53%;
+  transform: translate(-50%, -50%);
+  container: cards / inline-size;
+}
+.sample {
+  position: relative;
+  border: 2px solid var(--green);
+  border-radius: 6px;
+  width: 100%;
+  grid-template-columns: 1fr;
+}
+@container cards (min-width:448px) {
+  .sample {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.sample > div {
+  display: grid;
+  place-items: center;
+  background: #2b60df;
+  color: white;
+  border-radius: 6px;
+  height: 48px;
+  min-width: 0;
+  font: 500 16px var(--mono);
+}
+.sample[data-layout='flex'] > div {
+  flex: 0 0 88px;
+}
+.sample.overlay {
+  background: color-mix(in srgb, var(--green-bg) 80%, transparent);
+}
+.sample.overlay:after {
+  content: '';
+  position: absolute;
+  left: -9px;
+  top: 0;
+  bottom: 0;
+  border-left: 1px dashed var(--green);
+}
+.physics-key {
+  position: absolute;
+  inset: auto 14px 26px;
+  display: flex;
+  align-items: center;
+  gap: 3px 14px;
+  flex-wrap: wrap;
+  justify-content: center;
+  color: var(--green);
+  font: 500 12px var(--mono);
+}
+.physics-key strong {
+  font-weight: 500;
+}
+.physics-stage button.drag {
+  width: 23px;
+  right: -11px;
+  display: grid;
+  place-items: center;
+}
+.physics-stage button.drag::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+.physics-stage .inner-drag {
+  height: 31px;
+}
+.physics-stage .contain {
+  top: 54%;
+}
+.sample.spill {
+  border-color: var(--red);
+  background: var(--red-bg);
+}
+.layout-actions {
+  margin-top: 16px;
+}
+.layout-actions input[type='range'] {
+  width: 90px;
+}
+.translator,
+.index-scan,
+.pr {
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+  padding-top: 15px;
+}
+.translator > input {
+  width: 100%;
+  font-family: var(--mono);
+  margin: 13px 0;
+}
+.translator .reverse {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 15px;
+  margin-top: 14px;
+}
+.reverse label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+}
+.reverse select {
+  width: 100%;
+}
+.reverse pre {
+  width: 100%;
+  background: var(--wash);
+  padding: 12px;
+  border-radius: 8px;
+  font: 400 12px var(--mono);
+}
+.reverse code {
+  overflow-wrap: anywhere;
+}
+.compiled {
+  display: grid;
+  gap: 9px;
+  max-height: 215px;
+  overflow: auto;
+}
+.compiled > div {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px;
+  display: flex;
+  gap: 15px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.compiled pre {
+  flex: 1;
+  min-width: min(180px, 100%);
+  color: var(--secondary);
+}
+.translator > pre {
+  color: var(--accent);
+  margin-top: 5px;
+}
+.git-bins,
+.machine {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 9px;
+}
+.git-bins > div,
+.machine > div,
+.render-card,
+.response,
+.program > pre,
+.render-stage,
+.document-line > div {
+  padding: 14px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.git-bins b,
+.machine b,
+.document-line strong {
+  font-weight: 600;
+  font-size: 12px;
+}
+.git-bins b svg {
+  width: 14px;
+  height: 14px;
+}
+.git-bins span,
+.repo-files,
+.commit-details {
+  font: 400 12px var(--mono);
+  color: var(--muted);
+  margin-top: 6px;
+}
+.dag {
+  overflow-x: auto;
+  background-image: radial-gradient(var(--grid) 0.95px, transparent 1px);
+  background-size: 14px 14px;
+  margin: 16px 0;
+  border-radius: 10px;
+  background-color: var(--bg);
+}
+.dag svg {
+  max-width: none;
+}
+.dag g {
+  cursor: pointer;
+}
+.dag g:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.dag circle {
+  animation: appear 0.4s ease-out;
+}
+@keyframes appear {
+  from {
+    opacity: 0.12;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.dag text {
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 4;
+  stroke-linejoin: round;
+  font: 500 11px var(--mono);
+  fill: var(--text);
+  text-anchor: middle;
+}
+.dag .remote-label {
+  fill: var(--green);
+}
+.repo-files {
+  gap: 14px;
+  margin: 12px 0;
+}
+.repo-files :is(summary, span),
+.commit-details summary {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.repo-files pre,
+.commit-details pre {
+  padding: 9px;
+}
+.terminal {
+  background: #141b28;
+  color: #b8c6e4;
+  border: 1px solid #38415a;
+  border-radius: 11px;
+  overflow: hidden;
+  font: 400 13px/1.55 var(--mono);
+}
+.terminal .history {
+  padding: 13px 17px;
+  max-height: 220px;
+  min-height: 72px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.history span {
+  color: #8be5bc;
+  display: block;
+  margin-top: 6px;
+}
+.history .bad {
+  color: #ffb0af;
+}
+.terminal form {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 13px 9px 16px;
+  border-top: 1px solid #354054;
+  color: #8be5bc;
+}
+.xray-body .terminal input:not([type]) {
+  background: none;
+  border: none;
+  color: white;
+  flex: 1;
+  padding: 6px 0;
+  outline: none;
+}
+.terminal button {
+  background: #2862e7;
+  color: white;
+  border-radius: 6px;
+  padding: 7px;
+}
+.git-sim .chips {
+  font-family: var(--mono);
+}
+.conflict {
+  padding: 16px;
+  border: 1px solid var(--red);
+  border-radius: 10px;
+  margin-bottom: 15px;
+}
+.conflict .x-controls {
+  margin: 10px 0;
+}
+.program > pre {
+  line-height: 1.65;
+  color: var(--accent);
+  font-size: 13px;
+}
+.program > div,
+.machine > div,
+.render-card {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  align-items: stretch;
+  min-width: 0;
+}
+.machine {
+  margin: 17px 0;
+}
+.machine > div {
+  min-height: 120px;
+  transition: background 0.25s;
+}
+.machine .hot {
+  border-color: var(--accent);
+  background: var(--tint);
+}
+.machine span {
+  font: 500 12px var(--mono);
+  border: 1px solid var(--border);
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: var(--surface);
+  animation: enter 0.25s ease-out;
+}
+.console-line,
+.readout {
+  background: #151e30;
+  color: #c0dbff;
+  border-radius: 8px;
+  padding: 14px;
+  font: 400 13px var(--mono);
+}
+.console-line output {
+  color: #95edc1;
+}
+.playback {
+  margin: 15px 0;
+  gap: 8px;
+}
+.playback input[type='range'] {
+  flex: 1;
+  min-width: 72px;
+}
+.trace-note {
+  margin: 15px 0 0;
+  padding: 13px;
+  background: var(--tint);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.render-card {
+  background: var(--surface);
+}
+.render-card output,
+.render-card span,
+.render-stage code {
+  color: var(--accent);
+  font: 500 12px var(--mono);
+}
+.render-lab .readout {
+  margin-top: 15px;
+}
+.trace-line {
+  margin: 25px 0;
+  gap: 5px;
+}
+.trace-line > div {
+  gap: 5px;
+  color: var(--muted);
+}
+.trace-line .here {
+  background: var(--accent);
+  color: var(--surface);
+}
+.trace-line .through {
+  background: var(--green-bg);
+  color: var(--green);
+}
+.response p {
+  margin: 10px 0;
+}
+.response pre,
+.response output {
+  font: 500 13px var(--mono);
+}
+.handshake {
+  padding: 12px;
+  background: var(--tint);
+  border-radius: 10px;
+  justify-content: space-around;
+  font-weight: 600;
+  font-size: 13px;
+}
+.handshake code {
+  display: block;
+  text-align: center;
+  margin: 5px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 400;
+}
+.belt {
+  display: flex;
+  gap: 9px;
+  flex-wrap: wrap;
+  margin-bottom: 15px;
+}
+.belt button {
+  flex: 1;
+  flex-direction: column;
+  min-width: 86px;
+  font: 400 13px var(--mono);
+}
+.belt button span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.document-line {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.document-line pre,
+.document-line textarea {
+  margin-top: 10px;
+  font: 400 12px/1.55 var(--mono);
+  height: 210px;
+  overflow: auto;
+  width: 100%;
+  resize: vertical;
+  display: block;
+}
+.index-scan .x-controls {
+  margin-top: 10px;
+}
+.index-grid {
+  display: grid;
+  grid-template-columns: repeat(30, 1fr);
+  gap: 4px;
+}
+.index-grid i {
+  display: block;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--line);
+  transition: background 0.2s;
+}
+.index-grid i.matched {
+  background: #1cad76;
+}
+.index-grid i.scanned {
+  background: #6397fd;
+}
+@container xray (max-width:640px) {
+  .git-bins,
+  .machine {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .document-line,
+  .program,
+  .render-tree {
+    grid-template-columns: 1fr;
+  }
+  .document-line pre,
+  .document-line textarea {
+    height: 135px;
+  }
+  .git-bins > div,
+  .machine > div {
+    padding: 10px;
+  }
+  .machine > div {
+    min-height: 86px;
+  }
+  .index-grid {
+    grid-template-columns: repeat(15, 1fr);
+  }
+  .layout-actions,
+  .x-controls {
+    gap: 8px;
+  }
+  .translator .x-sub {
+    align-items: flex-start;
+  }
+  .trace-line {
+    margin: 15px 0;
+  }
+  .sliders {
+    grid-template-columns: 1fr;
+  }
+  .x-controls button {
+    font-size: 12px;
+  }
+  .x-controls label {
+    flex-wrap: wrap;
+  }
+  .x-controls input:not([type]) {
+    width: 100%;
+  }
+}
