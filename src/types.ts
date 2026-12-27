@@ -1,68 +1,102 @@
 export type Preset = Record<string, string | number | boolean>
-export type Challenge =
-  'Build from spec' | 'Incident' | 'Refactor' | 'Attack & patch' | 'Boss lab' | 'Integration'
-export type Check = { name: string; run: string; width?: number }
-export type HttpInput = { method: string; path: string; body?: unknown; headers?: Record<string, string> }
-export type Prediction = [
-  question: string,
-  first: string,
-  second: string,
-  correct: 0 | 1,
-  explanation: string,
-]
+
+export type LessonKind = 'Foundation' | 'Concept' | 'Walkthrough' | 'Integration' | 'Capstone'
+
+export type CodeLang = 'html' | 'css' | 'js' | 'jsx' | 'bash' | 'yaml' | 'json' | 'text'
+
+export type CodeBlock = {
+  label: string
+  language: CodeLang
+  source: string
+  explanation?: string
+  output?: string
+}
+
+export type ConceptSection = {
+  heading: string
+  body: string[]
+  code?: CodeBlock
+  points?: string[]
+  table?: {
+    columns: string[]
+    rows: string[][]
+  }
+}
+
+export type WorkedExample = {
+  title: string
+  scenario: string
+  steps: {
+    label: string
+    detail: string
+    code?: string
+    language?: CodeLang
+  }[]
+  solution: {
+    label: string
+    language: CodeLang
+    source: string
+  }
+  result: string
+}
+
+export type MistakeItem = {
+  title: string
+  why: string
+  wrong?: string
+  right?: string
+  language?: CodeLang
+  fix: string
+}
+
+export type PracticalTask = {
+  title: string
+  prompt: string
+  steps: string[]
+  expected: string
+  reference?: {
+    label: string
+    language: CodeLang
+    source: string
+    note: string
+  }
+}
+
+export type ReviewQuestion = {
+  question: string
+  options: string[]
+  correct: number
+  explanation: string
+}
+
 export interface Lesson {
   day: number
   title: string
-  style: Challenge
-  brief: string
-  goal: string
-  under: [mentalModel: string, debugging: string, takeaway: string]
-  predict: Prediction
-  hints: [nudge: string, location: string, annotation: string]
-  xray: string
-  preset: Preset
-  experiment: string
-  runner: string
-  file: string
-  starter: string
-  solution: string
-  checks: Check[]
-  offRails?: string
-  fixture?: string
-  example?: string
-  request?: HttpInput
-  git?: { scenario: string; starter: string; solution: string; checks: Check[] }
+  kind: LessonKind
+  topics: string[]
+  minutes: number
+  overview: string
+  objectives: string[]
+  prerequisites?: string
+  sections: ConceptSection[]
+  workedExample: WorkedExample
+  mistakes: MistakeItem[]
+  recap: string[]
+  tasks: PracticalTask[]
+  questions: ReviewQuestion[]
+  nextPreview?: string
+  xray?: string
+  xrayNote?: string
   project?: { name: string; slug: string; pr: number }
 }
-export type Result = { name: string; pass: boolean; detail?: string }
-export interface Report {
-  results: Result[]
-  logs: string[]
-  error?: string
-}
-export interface RunRequest {
-  lesson: Lesson
-  code: string
-  gitCode?: string
-  mode: 'test' | 'preview'
-  container: HTMLElement
-  request?: HttpInput
-  signal?: AbortSignal
-  onClient?: (send: (req: HttpInput) => void) => void
-  onResponse?: (error?: string) => void
-  onLog?: (message: string) => void
-}
-export interface RunnerAdapter {
-  label: string
-  preview: 'page' | 'console' | 'graph' | 'http'
-  execute: (request: RunRequest) => Promise<Report>
-}
+
 export interface Phase {
   name: string
   start: number
   end: number
   topics: string
 }
+
 export interface Track {
   slug: string
   name: string
@@ -71,5 +105,6 @@ export interface Track {
   phases?: Phase[]
   lessons?: Lesson[]
 }
+
 export const two = (n: number) => String(n).padStart(2, '0')
 export const route = (slug: string, day?: number) => '/tracks/' + slug + (day ? '/day-' + two(day) : '')
