@@ -1,36 +1,15 @@
 import type { Lesson, Phase } from '../../src/types'
-import { foundations } from './foundations'
-import { core } from './core'
-import { utilities } from './utilities'
-import { versionControl } from './versionControl'
-import { javascript } from './javascript'
-import { browser } from './browser'
-import { requests } from './requests'
-import { searchBoss } from './searchBoss'
-import { components } from './components'
-import { hooks } from './hooks'
-import { dataFlow } from './dataFlow'
-import { dashboard } from './dashboard'
-import { nodeCore } from './nodeCore'
-import { routes } from './routes'
-import { contracts } from './contracts'
-import { mongo } from './mongo'
-import { inventory } from './inventory'
-import { security } from './security'
-import { delivery } from './delivery'
-import { streaming } from './streaming'
-import { workspaces } from './workspaces'
-import { kanban } from './kanban'
-import { sync } from './sync'
-import { shipping } from './shipping'
-import { pulseRelease } from './pulseRelease'
-import { monitors } from './monitors'
-import { worker } from './worker'
-import { metrics } from './metrics'
-import { incidents } from './incidents'
-import { notifications } from './notifications'
-import { charts } from './charts'
-import { beaconRelease } from './beaconRelease'
+import { days01to07 } from './days01to07'
+import { days08to15 } from './days08to15'
+import { days16to23 } from './days16to23'
+import { days24to32 } from './days24to32'
+import { days33to42 } from './days33to42'
+import { days43to51 } from './days43to51'
+import { days52to59 } from './days52to59'
+import { days60to68 } from './days60to68'
+import { days69to76 } from './days69to76'
+import { days77to83 } from './days77to83'
+import { days84to90 } from './days84to90'
 
 export const phases: Phase[] = [
   { start: 1, end: 15, name: 'Web foundations', topics: 'HTML, CSS, Tailwind v4, Git & GitHub' },
@@ -40,37 +19,17 @@ export const phases: Phase[] = [
   { start: 69, end: 76, name: 'Security & delivery', topics: 'Authentication, live data, tests & CI' },
   { start: 77, end: 90, name: 'Full-stack capstones', topics: 'PulseBoard & BeaconWatch' },
 ]
+
 export const lessons: Lesson[] = [
-  ...foundations,
-  ...core,
-  ...utilities,
-  ...versionControl,
-  ...javascript,
-  ...browser,
-  ...requests,
-  ...searchBoss,
-  ...components,
-  ...hooks,
-  ...dataFlow,
-  ...dashboard,
-  ...nodeCore,
-  ...routes,
-  ...contracts,
-  ...mongo,
-  ...inventory,
-  ...security,
-  ...delivery,
-  ...streaming,
-  ...workspaces,
-  ...kanban,
-  ...sync,
-  ...shipping,
-  ...pulseRelease,
-  ...monitors,
-  ...worker,
-  ...metrics,
-  ...incidents,
-  ...notifications,
-  ...charts,
-  ...beaconRelease,
+  ...days01to07,
+  ...days08to15,
+  ...days16to23,
+  ...days24to32,
+  ...days33to42,
+  ...days43to51,
+  ...days52to59,
+  ...days60to68,
+  ...days69to76,
+  ...days77to83,
+  ...days84to90,
 ]
