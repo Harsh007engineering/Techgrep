@@ -1,6 +1,6 @@
 # Techgrep
 
-**Learn full-stack web development by shipping a small change every day.** Techgrep is a browser-based learning platform with a 90-day course, seven interactive visualizers, a live code editor and two MERN capstones.
+**Learn full-stack web development step by step across 90 daily tutorials.** Techgrep is a local browser-based learning platform with complete beginner-friendly written lessons, worked examples, topic-aligned practical tasks, knowledge checks, optional interactive visualizers, and two downloadable MERN capstones.
 
 [Quick start](#quick-start) · [Browse all 90 days](docs/COURSE.md) · [Capstones](#capstones) · [Development](docs/DEVELOPMENT.md) · [Contributing](CONTRIBUTING.md)
 
@@ -11,88 +11,74 @@
 
 ## Quick start
 
-Install [Node.js](https://nodejs.org/) 22.12 or newer with npm. Node 24 is recommended. Clone the repository and start Techgrep.
+Install [Node.js](https://nodejs.org/) 22.12 or newer with npm. Node 24 is recommended.
 
 ```sh
-git clone https://github.com/Harsh007engineering/Techgrep.git
-cd Techgrep
+npm ci
 npm start
 ```
 
-Prefer a launcher? [Download the source ZIP](https://github.com/Harsh007engineering/Techgrep/archive/refs/heads/main.zip), extract it and open the launcher in the project folder.
+Prefer a launcher? Extract the full project folder and open the launcher inside it.
 
 | Windows                           | macOS                                                               | Linux                      |
 | --------------------------------- | ------------------------------------------------------------------- | -------------------------- |
 | Double-click `start-techgrep.bat` | Double-click `start-techgrep.command` or run `sh start-techgrep.sh` | Run `sh start-techgrep.sh` |
 
-The first launch downloads the locked dependencies, builds the app and opens [Techgrep on your computer](http://127.0.0.1:4173/). Keep the terminal open while you learn. Press **Ctrl+C** to stop. The course runs locally without an account, API keys, Docker or a database server.
+The first launch installs locked dependencies (if not already installed), builds the app, and opens [Techgrep on your computer](http://127.0.0.1:4173/). Keep the terminal open while you study. Press **Ctrl+C** to stop. The platform runs completely locally with no account, API keys, Docker, or database server required for reading the tutorials.
 
 ## What a day looks like
 
-On **Day 32**, a slow search for `a` overwrites the newer result for `ab`. Submitting twice also saves twice. Your job is to reproduce the race and make the search reliable.
+Every lesson puts **learning before practice**, following the 6-phase, 90-day sequence from beginner foundations to full-stack integration:
 
-1. **Play.** Change the order in which requests finish in the Event Loop Machine.
-2. **Predict.** Decide what the interface should show if the old request ignores cancellation. Read the explanation to unlock the Studio.
-3. **Fix or build.** Edit the code in CodeMirror. Try it in the live preview. If you get stuck, open **Under the hood** or reveal a hint, from a small nudge to an annotated diff.
-4. **Verify.** Run the checks. They exercise out-of-order responses, duplicate submissions, failed saves and listener cleanup.
-
-![Day 32 in the dark Studio with the live search ticket, JavaScript editor and four passing behavioral tests](docs/screenshots/studio.png)
-
-The 90 days include **340 behavioral checks**. Depending on the lesson, they inspect rendered pages, computed CSS, console output, HTTP responses, stored documents or the Git commit graph. You can solve a ticket in your own way.
+1. **Read the tutorial.** Clear explanations written for beginners starting from scratch—what each concept is, why it matters, how it works, and how to use it—with annotated code snippets, expected outputs, and comparison tables.
+2. **Follow the worked example.** Walk through a concrete, realistic scenario step by step to see how today's concepts fit together in complete code.
+3. **Avoid common mistakes & recap.** Review the pitfalls beginners hit most often, side-by-side fixes, and a concise recap you can scan in seconds.
+4. **Practice & check understanding.** Complete a small, topic-aligned practical task with a saveable checklist and optional reference solution, then answer quick comprehension questions with instant explanations.
+5. **Explore visually (optional).** Jump directly to the matching model inside **X-Ray Lab** whenever you want an interactive diagram of the concept—nothing is gated or locked behind exercises.
 
 ## Course map
 
-**Full-Stack Web Development** is the live track. AI Engineering, Java & OOPS and Python are planned tracks with topic previews.
+**Full-Stack Web Development** is the live track. AI Engineering, Java & OOPS, and Python remain planned tracks with topic previews.
 
-| Days                                | Skills                                                            | What you fix or ship                                |
-| ----------------------------------- | ----------------------------------------------------------------- | --------------------------------------------------- |
-| [01–15](docs/COURSE.md#phase-1)     | Semantic HTML, accessible forms, CSS, Tailwind v4, Git and GitHub | A responsive pricing page, modal and merge conflict |
-| [16–32](docs/COURSE.md#phase-2)     | JavaScript, the DOM, promises, fetch and storage                  | A race-free live search                             |
-| [33–51](docs/COURSE.md#phase-3)     | React 19, hooks, routing, actions and optimistic UI               | An analytics dashboard with fewer wasted renders    |
-| [52–68](docs/COURSE.md#phase-4)     | Node streams, Express 5, validation, MongoDB and Mongoose         | An inventory and orders API                         |
-| [69–76](docs/COURSE.md#phase-5)     | Sessions, permissions, CORS, live data, testing and CI            | An authenticated event stream                       |
-| [77–83](docs/COURSE.md#pulseboard)  | Workspaces, roles, pagination and live updates                    | PulseBoard, a collaborative sprint tracker          |
-| [84–90](docs/COURSE.md#beaconwatch) | Health checks, uptime, p95 latency and incident handling          | BeaconWatch, a monitoring and status platform       |
+| Days                                | Skills                                                            | Capstone / milestone focus                           |
+| ----------------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------- |
+| [01–15](docs/COURSE.md#phase-1)     | Semantic HTML, accessible forms, CSS, Tailwind v4, Git and GitHub | Responsive pricing page, native dialog & PR workflow |
+| [16–32](docs/COURSE.md#phase-2)     | JavaScript, the DOM, promises, fetch, timers and storage          | Race-free live search & safe saves                   |
+| [33–51](docs/COURSE.md#phase-3)     | React 19, hooks, routing, actions, optimistic UI and Suspense     | Reliable analytics dashboard                         |
+| [52–68](docs/COURSE.md#phase-4)     | Node.js streams, Express 5, Zod, MongoDB and Mongoose             | Inventory & Orders API                               |
+| [69–76](docs/COURSE.md#phase-5)     | Auth, RBAC, CORS, rate limiting, WebSockets, CI and SSE           | Authenticated event stream                           |
+| [77–83](docs/COURSE.md#pulseboard)  | Workspaces, roles, cursors, optimistic Kanban and Docker Compose  | PulseBoard, a collaborative sprint tracker           |
+| [84–90](docs/COURSE.md#beaconwatch) | Health checks, uptime, p95 latency, alerts and status pages       | BeaconWatch, a monitoring and status platform        |
 
-[Browse the complete syllabus with every lab, visualizer and test count →](docs/COURSE.md)
+[Browse all 90 daily tutorials →](docs/COURSE.md)
 
-## Inside the workbench
+## Inside Techgrep
 
-Open **X-Ray Lab** to experiment independently of the course. Resize CSS containers, [rehearse a Git pull request](docs/screenshots/git-lab.png), step through the event loop, trace a DOM click, inspect React renders, follow Express middleware or rearrange a MongoDB pipeline.
-
-| Shortcut                | Action                                              |
-| ----------------------- | --------------------------------------------------- |
-| Ctrl/⌘ + K              | Find a day, track, visualizer or page               |
-| Ctrl/⌘ + Enter          | Run the current lesson's tests                      |
-| Ctrl/⌘ + Shift + H      | Toggle teaching hints                               |
-| Arrow keys on a divider | Resize a pane. Double-click to restore its default. |
-
-**Progress stays in this browser.** Resume your draft from Home, flag a lesson for review or check the mastery grid for clean solves and solves with hints. Use the profile menu to export a track as JSON before changing browsers, devices or ports. Import only trusted backups because they include executable lesson drafts.
+- **Course roadmap** with topic tags, reading times, phase progress bars, and live lesson/topic filtering.
+- **X-Ray Lab** (`/x-ray`) with seven standalone interactive visualizers: Layout Physics, Event Loop Machine, Render Flasher, HTTP & Middleware Tracer, Aggregation Conveyor, Git & GitHub Graph, and DOM Event Radar.
+- **Local progress tracking** (`localStorage`, v2 format with automatic migration from v1 backups). Mark days complete, track practical checklists, save quiz answers, flag lessons for review, and export/import JSON backups from the profile menu.
+- **Keyboard search (`Ctrl/⌘ + K`)** finds any day number, title, topic, phase, planned track, or X-Ray visualizer.
+- **Light and dark themes**, responsive mobile/tablet/desktop layouts, and keyboard-accessible controls.
 
 ## Capstones
 
-Each project has **six graded pull request milestones and a release review**. Try the optional **Take It Off-Rails** extension or download the full project from any capstone lesson.
+Phase 6 walks through two full-stack MERN projects across 14 milestone tutorials (7 per project). Download the runnable local project kits from any capstone lesson or build both ZIPs with `npm run kits`.
 
-- [**PulseBoard**](kits/pulseboard/README.md) lets you switch workspaces, move issues between Kanban lanes and watch changes arrive in another tab.
-- [**BeaconWatch**](kits/beaconwatch/README.md) lets you simulate service failures, follow incident transitions, retry notifications and publish status changes to a local public view.
-
-The downloadable projects include React, Tailwind, Express, MongoDB, tests, a Compose file and a README. Extract the whole ZIP. To build both ZIPs directly from this repository, run `npm ci` and `npm run kits`, then open `public/kits/`.
+- [**PulseBoard**](kits/pulseboard/README.md) — collaborative sprint tracker with workspaces, roles, compound cursors, optimistic Kanban moves, live updates, and Docker Compose.
+- [**BeaconWatch**](kits/beaconwatch/README.md) — monitoring and status console with monitor CRUD, bounded health checks, uptime & p95 metrics, incident hysteresis, webhook retries, and an accessible live SVG status page.
 
 ## Development and verification
 
-Techgrep uses **TypeScript, React 19, Vite, Tailwind CSS v4 and CodeMirror 6**. The browser exercises run in isolated frames and workers. Git and GitHub use an in-memory graph, Express uses a local HTTP transport, and MongoDB exercises use Mingo. The downloadable projects run real servers against MongoDB. Use fictional data and trusted code in the labs.
+Techgrep uses **TypeScript, React 19, Vite, Tailwind CSS v4, and React Router 7**.
 
 ```sh
 npm ci
-npm run browsers
 npm run build
 npm run docs:check
 npm run verify:curriculum
+npm run browsers
 npm test
+npm run test:accessibility
 ```
 
-The build includes TypeScript checks. The curriculum verifier runs every starter and solution through the Studio's grading adapters, checking that each starter fails a behavioral requirement and each solution passes. Playwright covers the learner journey, previews, saved progress and responsive layouts in both themes.
-
-- [Development guide](docs/DEVELOPMENT.md) covers the runtime boundaries, accessibility checks, optional kit tests and troubleshooting.
-- [Adding a track](ADDING_A_TRACK.md) explains the catalog, runner adapters and visualizer registry.
-- [Contributing](CONTRIBUTING.md) describes lesson design, test quality and local review.
+`npm run build` packages both capstone ZIPs, runs strict TypeScript type-checking, builds the production bundle, and validates required assets. `npm run verify:curriculum` checks all 90 days for completeness, structure, unique content, valid languages/X-Ray IDs, answer indexes, zero placeholders, and word counts.
