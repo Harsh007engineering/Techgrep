@@ -16,11 +16,7 @@ export default defineConfig({
     rolldownOptions: {
       output: {
         codeSplitting: {
-          groups: [
-            { name: 'curriculum', test: /curriculum[\\/]/ },
-            { name: 'editor-core', test: /@codemirror[\\/](view|state|commands|language)[\\/]/ },
-            { name: 'editor-grammars', test: /@lezer[\\/]/ },
-          ],
+          groups: [{ name: 'curriculum', test: /curriculum[\\/]/ }],
         },
       },
     },

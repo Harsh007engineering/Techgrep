@@ -1,217 +1,181 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { resolve } from 'node:path'
-import { chromium, firefox, webkit } from 'playwright'
-import { runtimePage } from './runtime-page.mjs'
 import { lessons, phases } from '../curriculum/full-stack-web-dev/index.ts'
 
-process.env.PLAYWRIGHT_BROWSERS_PATH ||= resolve('.cache/pw')
-const range = process.argv[2]
-const [start, end] = range ? range.split('-').map(Number) : [1, 90]
-const selected = range ? lessons.filter((l) => l.day >= start && l.day <= (end || start)) : lessons
-const expected = range ? (end || start) - start + 1 : 90
-const ids = new Set(['layout', 'git', 'dom', 'loop', 'react', 'http', 'mongo'])
-const runtimeIds = new Set([
-  'html',
-  'css',
-  'tailwind',
-  'node',
-  'express',
-  'mongo',
-  'js',
-  'dom',
-  'react',
-  'auth',
-  'git',
-  'yaml',
-  'docker',
-  'mern',
-])
-function validate(l) {
-  const tag = 'Day ' + l.day
-  const valid = (s, n = 8) =>
-    assert(
-      typeof s === 'string' &&
-        s.trim().length >= n &&
-        !/\b(todo|placeholder|lorem ipsum|tbd|coming soon)\b/i.test(s),
-      tag + ' invalid content: ' + s,
-    )
-  for (const field of ['brief', 'title', 'goal', 'experiment']) valid(l[field])
-  assert(l.brief.split(/(?<=[.?!])\s+(?=[A-Z])/).length <= 3, tag + ' brief exceeds three sentences')
-  assert(l.under.length === 3 && l.hints.length === 3, tag + ' teaching sections')
-  assert(new Set([...l.under, ...l.hints]).size === 6, tag + ' duplicated teaching copy')
-  for (const s of [...l.under, ...l.hints]) valid(s, 24)
-  assert(
-    l.predict.length === 5 && [0, 1].includes(l.predict[3]) && l.predict[1] !== l.predict[2],
-    tag + ' prediction',
-  )
-  for (const i of [0, 1, 2, 4]) valid(l.predict[i], 1)
-  assert(
-    ids.has(l.xray) && l.preset && runtimeIds.has(l.runner) && l.file,
-    tag + ' unsupported model, file or runner',
-  )
-  assert(
-    ['Incident', 'Build from spec', 'Refactor', 'Attack & patch', 'Boss lab', 'Integration'].includes(
-      l.style,
-    ),
-    tag + ' style',
-  )
-  if ([15, 32, 51, 68, 76].includes(l.day) || l.day >= 77) valid(l.offRails, 30)
-  if (l.day >= 77) assert(l.project?.pr === ((l.day - 77) % 7) + 1, tag + ' project milestone')
-  assert(
-    l.starter.trim() && l.solution.trim() && l.starter.trim() !== l.solution.trim(),
-    tag + ' needs two versions',
-  )
-  const checks = [...l.checks, ...(l.git?.checks || [])]
-  assert(
-    checks.length >= 3 && new Set(checks.map((c) => c.name)).size === checks.length,
-    tag + ' needs at least 3 distinct checks',
-  )
-  for (const t of checks) {
-    valid(t.name)
-    assert(t.run.length > 8)
-  }
+const validXrays = new Set(['layout', 'git', 'dom', 'loop', 'react', 'http', 'mongo'])
+const validKinds = new Set(['Foundation', 'Concept', 'Walkthrough', 'Integration', 'Capstone'])
+const validLangs = new Set(['html', 'css', 'js', 'jsx', 'bash', 'yaml', 'json', 'text'])
+const forbidden = /\b(todo|tbd|lorem ipsum|coming soon|insert here|fixme)\b|\[placeholder\]/i
+
+function countWords(value) {
+  if (typeof value === 'string') return value.trim().split(/\s+/).filter(Boolean).length
+  if (Array.isArray(value)) return value.reduce((sum, item) => sum + countWords(item), 0)
+  if (value && typeof value === 'object')
+    return Object.values(value).reduce((sum, item) => sum + countWords(item), 0)
+  return 0
 }
-// This similarity check only audits the authored corpus. No learner source
-// reaches it. Runtime outcomes are the sole inputs to the grading adapter.
-function fingerprint(text) {
-  const list = text.replace(/^\s*\/\/.*$/gm, '').match(/[a-zA-Z_$][\w$]*|\d+|\S/g) || []
-  const symbols = new Map()
-  const words = new Set(
-    'export default function async await if else return let var const true false null new try catch throw from import'.split(
-      ' ',
-    ),
-  )
-  const structural = list.map((t) => {
-    if (words.has(t)) return t
-    if (/^[0-9]/.test(t)) return 'N'
-    if (!/^[\w$]/.test(t)) return t
-    if (!symbols.has(t)) symbols.set(t, 'v' + symbols.size)
-    return symbols.get(t)
-  })
-  const shingles = new Set(structural.map((_, i) => structural.slice(i, i + 7).join(' ')))
-  return { shingles, source: list.join(' ') }
+
+function checkText(text, label, minLen = 10) {
+  assert(typeof text === 'string' && text.trim().length >= minLen, label + ' is missing or too short')
+  assert(!forbidden.test(text), label + ' contains placeholder text: ' + text.slice(0, 80))
 }
-function similarity(a, b) {
-  if (a.source === b.source) return 1
-  let count = 0
-  for (const gram of a.shingles) if (b.shingles.has(gram)) count++
-  return (2 * count) / (a.shingles.size + b.shingles.size)
+
+function checkLang(lang, label) {
+  assert(validLangs.has(lang), label + ' has invalid language: ' + lang)
 }
-assert.equal(selected.length, expected, 'Missing lessons in requested range')
-const seen = []
-for (const [i, l] of selected.entries()) {
-  assert.equal(l.day, start + i, 'Missing day or wrong order')
-  validate(l)
-  const a = fingerprint(l.starter),
-    b = fingerprint(l.solution)
-  for (const row of seen) {
-    assert(row.title !== l.title, 'Repeated title ' + l.title)
-    assert(
-      row.a.source !== a.source && row.b.source !== b.source,
-      'Duplicate starter or solution on ' + l.day + ' and ' + row.day,
-    )
-    assert(
-      Math.min(similarity(row.a, a), similarity(row.b, b)) < 0.92,
-      'Near clones on ' + l.day + ' and ' + row.day,
-    )
-  }
-  seen.push({ a, b, day: l.day, title: l.title })
-}
-if (!range) {
-  assert.equal(phases.length, 6, 'The track needs six phases')
-  assert.deepEqual(
-    phases.flatMap((p) => Array.from({ length: p.end - p.start + 1 }, (_, i) => p.start + i)),
-    lessons.map((l) => l.day),
-    'Phases must cover each day exactly once',
-  )
-  for (const field of ['brief', 'experiment', 'goal'])
-    assert.equal(new Set(lessons.map((l) => l[field])).size, expected, 'Reused ' + field)
-  for (const field of ['predict', 'hints', 'under'])
-    assert.equal(new Set(lessons.map((l) => l[field][0])).size, expected, 'Repeated opening in ' + field)
-  for (const style of ['Incident', 'Build from spec', 'Refactor', 'Attack & patch', 'Boss lab'])
-    assert(lessons.slice(29).filter((l) => l.style === style).length >= 3, 'Challenge variety: ' + style)
-  for (const slug of ['pulseboard', 'beaconwatch'])
-    assert(lessons.filter((l) => l.project?.slug === slug && l.project.pr <= 6).length === 6)
-}
-console.log(
-  'Validated ' + expected + ' lesson records, prediction keys, hints, tickets and pair similarity.',
+
+assert.equal(lessons.length, 90, 'Expected exactly 90 lessons')
+assert.equal(phases.length, 6, 'Expected exactly 6 phases')
+assert.deepEqual(
+  phases.flatMap((p) => Array.from({ length: p.end - p.start + 1 }, (_, i) => p.start + i)),
+  lessons.map((l) => l.day),
+  'Phases must cover days 1–90 in order exactly once',
 )
-const browserName = process.env.TECHGREP_BROWSER || 'chromium'
-const engine = { chromium, firefox, webkit }[browserName]
-if (!engine) throw Error('Choose chromium, firefox or webkit for TECHGREP_BROWSER')
-const browser = await engine.launch()
-console.log('Testing in ' + browserName + ' ' + browser.version())
-const results = []
-const pageErrors = []
-const queue = [...selected]
-async function verify() {
-  const page = await runtimePage(browser, pageErrors)
-  while (queue.length) {
-    const l = queue.shift()
-    const entry = await page.evaluate(async (lesson) => {
-      const { run, passed } = await import('/adapter.js')
-      const attempts = []
-      for (const variant of ['starter', 'solution']) {
-        const req = {
-          lesson,
-          code: lesson[variant],
-          gitCode: lesson.git?.[variant],
-          mode: 'test',
-          container: document.body,
-        }
-        const report = await run(req)
-        const total = lesson.checks.length + (lesson.git?.checks.length || 0)
-        const complete = report.results.length === total && !report.error
-        attempts.push({
-          ok: complete && passed(report, req) === (variant === 'solution'),
-          variant,
-          passed: report.results.filter((x) => x.pass).length,
-          total,
-          error: report.error,
-          failed: report.results.filter((x) => !x.pass),
-        })
-      }
-      return { day: lesson.day, title: lesson.title, ok: attempts.every((a) => a.ok), attempts }
-    }, l)
-    results.push(entry)
-    console.log(
-      (entry.ok ? 'PASS' : 'FAIL') +
-        ' ' +
-        String(l.day).padStart(2, '0') +
-        ' ' +
-        l.title +
-        ' · ' +
-        entry.attempts.map((a) => a.variant + ' ' + a.passed + '/' + a.total).join(' · '),
-    )
-    if (!entry.ok) console.log(JSON.stringify(entry.attempts.filter((a) => !a.ok)))
+
+const seenTitles = new Set()
+const seenOverviews = new Set()
+const seenExamples = new Set()
+const seenQuestions = new Set()
+const stats = []
+
+for (let i = 0; i < lessons.length; i++) {
+  const l = lessons[i]
+  const tag = 'Day ' + String(l.day).padStart(2, '0')
+  assert.equal(l.day, i + 1, tag + ' out of sequence')
+  assert(validKinds.has(l.kind), tag + ' invalid kind: ' + l.kind)
+  checkText(l.title, tag + ' title', 6)
+  checkText(l.overview, tag + ' overview', 40)
+  assert(!seenTitles.has(l.title), tag + ' duplicate title: ' + l.title)
+  assert(!seenOverviews.has(l.overview), tag + ' duplicate overview')
+  seenTitles.add(l.title)
+  seenOverviews.add(l.overview)
+
+  assert(Array.isArray(l.topics) && l.topics.length >= 2, tag + ' needs at least 2 topics')
+  for (const t of l.topics) checkText(t, tag + ' topic', 2)
+
+  assert(Number.isInteger(l.minutes) && l.minutes >= 8 && l.minutes <= 60, tag + ' invalid minutes')
+  assert(Array.isArray(l.objectives) && l.objectives.length >= 2, tag + ' needs at least 2 objectives')
+  for (const o of l.objectives) checkText(o, tag + ' objective', 15)
+
+  if (l.xray !== undefined) assert(validXrays.has(l.xray), tag + ' invalid xray id: ' + l.xray)
+  if (l.day >= 77 && l.day <= 83) {
+    assert.equal(l.project?.slug, 'pulseboard', tag + ' must belong to pulseboard')
+    assert.equal(l.project?.pr, l.day - 76, tag + ' wrong pulseboard milestone')
+  } else if (l.day >= 84 && l.day <= 90) {
+    assert.equal(l.project?.slug, 'beaconwatch', tag + ' must belong to beaconwatch')
+    assert.equal(l.project?.pr, l.day - 83, tag + ' wrong beaconwatch milestone')
   }
-  await page.close()
+
+  assert(Array.isArray(l.sections) && l.sections.length >= 3, tag + ' needs at least 3 sections')
+  for (const [si, sec] of l.sections.entries()) {
+    const sTag = tag + ' section ' + (si + 1)
+    checkText(sec.heading, sTag + ' heading', 4)
+    assert(Array.isArray(sec.body) && sec.body.length >= 1, sTag + ' needs body paragraphs')
+    for (const p of sec.body) checkText(p, sTag + ' body paragraph', 30)
+    if (sec.points) {
+      assert(sec.points.length >= 2, sTag + ' points should have at least 2 items')
+      for (const pt of sec.points) checkText(pt, sTag + ' point', 8)
+    }
+    if (sec.table) {
+      assert(sec.table.columns.length >= 2 && sec.table.rows.length >= 2, sTag + ' table too small')
+      for (const row of sec.table.rows) {
+        assert.equal(row.length, sec.table.columns.length, sTag + ' table row width mismatch')
+      }
+    }
+    if (sec.code) {
+      checkText(sec.code.label, sTag + ' code label', 2)
+      checkLang(sec.code.language, sTag + ' code')
+      checkText(sec.code.source, sTag + ' code source', 5)
+    }
+  }
+
+  const ex = l.workedExample
+  assert(ex && typeof ex === 'object', tag + ' missing workedExample')
+  checkText(ex.title, tag + ' workedExample title', 6)
+  assert(!seenExamples.has(ex.title), tag + ' duplicate workedExample title: ' + ex.title)
+  seenExamples.add(ex.title)
+  checkText(ex.scenario, tag + ' workedExample scenario', 25)
+  assert(Array.isArray(ex.steps) && ex.steps.length >= 2, tag + ' workedExample needs >= 2 steps')
+  for (const [si, st] of ex.steps.entries()) {
+    checkText(st.label, tag + ' step ' + (si + 1) + ' label', 4)
+    checkText(st.detail, tag + ' step ' + (si + 1) + ' detail', 18)
+    if (st.language) checkLang(st.language, tag + ' step ' + (si + 1))
+  }
+  checkText(ex.solution.label, tag + ' workedExample solution label', 2)
+  checkLang(ex.solution.language, tag + ' workedExample solution')
+  checkText(ex.solution.source, tag + ' workedExample solution source', 10)
+  checkText(ex.result, tag + ' workedExample result', 25)
+
+  assert(Array.isArray(l.mistakes) && l.mistakes.length >= 2, tag + ' needs at least 2 mistakes')
+  for (const [mi, m] of l.mistakes.entries()) {
+    const mTag = tag + ' mistake ' + (mi + 1)
+    checkText(m.title, mTag + ' title', 6)
+    checkText(m.why, mTag + ' why', 20)
+    checkText(m.fix, mTag + ' fix', 15)
+    if (m.language) checkLang(m.language, mTag)
+    if (m.wrong !== undefined || m.right !== undefined) {
+      assert(m.wrong && m.right, mTag + ' must include both wrong and right snippets')
+      assert(m.wrong.trim() !== m.right.trim(), mTag + ' wrong and right snippets match')
+    }
+  }
+
+  assert(Array.isArray(l.recap) && l.recap.length >= 3, tag + ' needs at least 3 recap bullets')
+  for (const r of l.recap) checkText(r, tag + ' recap', 12)
+
+  assert(Array.isArray(l.tasks) && l.tasks.length >= 1, tag + ' needs at least 1 practical task')
+  for (const [ti, t] of l.tasks.entries()) {
+    const tTag = tag + ' task ' + (ti + 1)
+    checkText(t.title, tTag + ' title', 6)
+    checkText(t.prompt, tTag + ' prompt', 20)
+    assert(Array.isArray(t.steps) && t.steps.length >= 2, tTag + ' needs at least 2 steps')
+    for (const s of t.steps) checkText(s, tTag + ' step', 10)
+    checkText(t.expected, tTag + ' expected', 15)
+    if (t.reference) {
+      checkText(t.reference.label, tTag + ' reference label', 2)
+      checkLang(t.reference.language, tTag + ' reference')
+      checkText(t.reference.source, tTag + ' reference source', 8)
+      checkText(t.reference.note, tTag + ' reference note', 10)
+    }
+  }
+
+  assert(Array.isArray(l.questions) && l.questions.length >= 2, tag + ' needs at least 2 questions')
+  for (const [qi, q] of l.questions.entries()) {
+    const qTag = tag + ' question ' + (qi + 1)
+    checkText(q.question, qTag + ' text', 12)
+    assert(!seenQuestions.has(q.question), qTag + ' duplicate question')
+    seenQuestions.add(q.question)
+    assert(
+      Array.isArray(q.options) && q.options.length >= 3 && q.options.length <= 4,
+      qTag + ' needs 3–4 options',
+    )
+    assert(new Set(q.options).size === q.options.length, qTag + ' has duplicate options')
+    assert(
+      Number.isInteger(q.correct) && q.correct >= 0 && q.correct < q.options.length,
+      qTag + ' invalid correct index',
+    )
+    checkText(q.explanation, qTag + ' explanation', 20)
+  }
+
+  const words = countWords({
+    overview: l.overview,
+    objectives: l.objectives,
+    sections: l.sections,
+    workedExample: l.workedExample,
+    mistakes: l.mistakes,
+    recap: l.recap,
+    tasks: l.tasks,
+    questions: l.questions,
+  })
+  assert(words >= 450, tag + ' tutorial is too brief (' + words + ' words, expected >= 450)')
+  stats.push({ day: l.day, title: l.title, words, sections: l.sections.length, questions: l.questions.length })
 }
-try {
-  await Promise.all(
-    Array.from({ length: Math.min(selected.length, browserName === 'webkit' ? 1 : 3) }, verify),
-  )
-  const count = results.filter((r) => r.ok).length
-  mkdirSync('artifacts', { recursive: true })
-  writeFileSync(
-    'artifacts/curriculum' +
-      (browserName === 'chromium' ? '' : '-' + browserName) +
-      (range ? '-' + range : '') +
-      '.json',
-    JSON.stringify(
-      results.sort((a, b) => a.day - b.day),
-      null,
-      2,
-    ),
-  )
-  const attempts = results.flatMap((r) => r.attempts)
-  const solved = attempts.filter((a) => a.variant === 'solution').reduce((sum, a) => sum + a.passed, 0)
-  const total = attempts.filter((a) => a.variant === 'solution').reduce((sum, a) => sum + a.total, 0)
-  console.log(attempts.length + ' executions · ' + solved + '/' + total + ' solution assertions passed.')
-  console.log('Curriculum verification: ' + count + '/' + expected + ' · starters fail, solutions pass.')
-  assert.deepEqual(pageErrors, [], 'Unexpected browser errors')
-  if (count !== expected) process.exitCode = 1
-} finally {
-  await browser.close()
-}
+
+const totalWords = stats.reduce((sum, s) => sum + s.words, 0)
+const minWords = Math.min(...stats.map((s) => s.words))
+const maxWords = Math.max(...stats.map((s) => s.words))
+const totalQuestions = stats.reduce((sum, s) => sum + s.questions, 0)
+mkdirSync('artifacts', { recursive: true })
+writeFileSync('artifacts/curriculum.json', JSON.stringify({ totalWords, minWords, maxWords, totalQuestions, stats }, null, 2))
+console.log(
+  `PASS curriculum audit · 90 days · 6 phases · ${totalWords.toLocaleString()} total words (min ${minWords}, avg ${Math.round(totalWords / 90)}, max ${maxWords}) · ${totalQuestions} comprehension questions`,
+)

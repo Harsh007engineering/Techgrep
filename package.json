@@ -1,6 +1,6 @@
 {
   "name": "techgrep",
-  "description": "Learn full-stack web development in 90 days with interactive browser labs, behavioral tests and two MERN capstones.",
+  "description": "Learn full-stack web development in 90 days with complete daily tutorials, worked examples, practical tasks, and two MERN capstone kits.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Harsh007engineering/Techgrep.git"
@@ -19,16 +19,14 @@
     "test:launcher": "node scripts/start.mjs --smoke && node scripts/verify-launcher.mjs",
     "kits": "node scripts/kits.mjs",
     "verify:kits": "npm run kits && node scripts/verify-kits.mjs",
-    "dev": "npm run runtimes && npm run kits && vite --host 127.0.0.1",
+    "dev": "npm run kits && vite --host 127.0.0.1",
     "typecheck": "tsc --noEmit",
-    "build": "npm run runtimes && npm run kits && npm run typecheck && vite build && node scripts/check-assets.mjs",
+    "build": "npm run kits && npm run typecheck && vite build && node scripts/check-assets.mjs",
     "preview": "vite preview --host 127.0.0.1",
     "test": "playwright test",
     "browsers": "node scripts/browsers.mjs",
     "check:env": "node scripts/check-env.mjs",
-    "runtimes": "node scripts/bundle.mjs",
-    "verify:curriculum": "npm run runtimes && node --import tsx scripts/verify.mjs",
-    "test:runtimes": "npm run runtimes && node scripts/probe.mjs"
+    "verify:curriculum": "node --import tsx scripts/verify.mjs"
   },
   "dependencies": {
     "@codemirror/lang-css": "^6.3.1",
