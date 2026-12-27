@@ -1,0 +1,23 @@
+name: techgrep-pulseboard
+services:
+  web:
+    build: .
+    init: true
+    environment:
+      MONGO_URL: mongodb://mongo:27017/pulseboard
+    ports:
+      - '127.0.0.1:3080:3000'
+    depends_on:
+      mongo:
+        condition: service_healthy
+  mongo:
+    image: mongo:8
+    volumes:
+      - data:/data/db
+    healthcheck:
+      test: ['CMD', 'mongosh', '--quiet', '--eval', 'db.adminCommand({ping:1})']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+volumes:
+  data: {}
