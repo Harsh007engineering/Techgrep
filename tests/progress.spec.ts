@@ -1,58 +1,87 @@
-import { test, expect } from '@playwright/test'
-import { begin, errors, prove } from './learner'
+import { test, expect, type Page } from '@playwright/test'
+import { lessons } from '../curriculum/full-stack-web-dev'
 
-test('A backup restored in an open lesson updates gating and clears a stale pass', async ({ page }) => {
-  const issues = errors(page)
-  await begin(page, 1)
-  await prove(page, 1)
-  await page.getByLabel('Local profile and backups').click()
-  const data = (days: unknown) => ({
-    name: 'progress.json',
-    mimeType: 'application/json',
-    buffer: Buffer.from(JSON.stringify({ version: 1, track: 'full-stack-web-dev', days })),
+function collectErrors(page: Page) {
+  const issues: string[] = []
+  page.on('pageerror', (err) => issues.push(err.message))
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') issues.push(msg.text())
   })
+  return issues
+}
+
+test('Backup export, validation, restore, and legacy v1 migration work end to end', async ({ page }) => {
+  const issues = collectErrors(page)
+  await page.goto('/tracks/full-stack-web-dev/day-01')
+  await page.locator('.quiz-card').first().locator('.quiz-option').nth(lessons[0].questions[0].correct).click()
+  await page.getByRole('button', { name: /Mark day 01 complete/i }).click()
+  await page.getByLabel('Flag for review').click()
+  await page.getByRole('link', { name: 'Next day' }).click()
+  await expect(page.locator('main h1')).toHaveText(lessons[1].title)
+
+  await page.getByRole('link', { name: 'Home', exact: true }).click()
+  await expect(page.getByText('Resume day 02')).toBeVisible()
+
+  const profile = page.getByLabel('Local profile and backups')
+  await profile.click()
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByText('Export JSON').click()])
+  const backupPath = await download.path()
+
+  await page.evaluate(() => localStorage.clear())
+  await page.goto('/progress')
+  await expect(page.locator('.cell.clean')).toHaveCount(0)
+
+  await profile.click()
   const input = page.locator('input[type=file]')
-  for (const invalid of [
-    [],
-    { 1: { prediction: null } },
-    { 1: { prediction: 1, played: 'true' } },
-    { 91: { played: true } },
-    { '01': { played: true } },
-    { 1: [] },
+  for (const bad of [
+    '{"track":"other","version":2,"days":{}}',
+    '{"track":"full-stack-web-dev","version":9,"days":{}}',
+    '{"track":"full-stack-web-dev","version":2,"days":{"91":{"completed":true}}}',
+    '{"track":"full-stack-web-dev","version":2,"days":{"1":{"answers":{"0":99}}}}',
   ]) {
-    await input.setInputFiles(data(invalid))
-    await expect(page.getByRole('status')).toContainText('Select a Techgrep v1 export')
+    await input.setInputFiles({ name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from(bad) })
+    await expect(page.getByRole('status')).toContainText('Select a Techgrep backup export')
     await expect(page.getByText('Replace progress')).toHaveCount(0)
   }
-  await input.setInputFiles(data({ 1: { flagged: true } }))
+
+  // Test v2 restore.
+  await input.setInputFiles(backupPath!)
+  await expect(page.getByText('Replace progress')).toBeVisible()
+  await page.getByText('Replace progress').click()
+  await expect(page.getByRole('status')).toHaveText('Backup restored.')
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.cell.clean.flag')).toHaveCount(1)
+
+  // Test graceful v1 migration.
+  await profile.click()
+  await input.setInputFiles({
+    name: 'legacy.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({
+        version: 1,
+        track: 'full-stack-web-dev',
+        last: 4,
+        days: { 3: { solved: 'clean', flagged: true } },
+      }),
+    ),
+  })
   await page.getByText('Replace progress').click()
   await page.keyboard.press('Escape')
-  await expect(page.locator('.cm-content')).toHaveCount(0)
-  await expect(page.getByLabel('Flag for review')).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.getByRole('button', { name: 'Run tests' })).toBeDisabled()
-  await page.getByRole('button', { name: 'Click button' }).click()
-  await page.locator('.prediction').first().click()
-  await expect(page.locator('.cm-content')).toBeVisible()
-  await expect(page.getByText('All checks passed')).toHaveCount(0)
-  await expect(page.locator('.explain')).toContainText('Here’s what happens.')
-  await expect(page.locator('.prediction.right')).toBeVisible()
+  await expect(page.locator('.cell.clean.flag')).toHaveCount(1)
   expect(issues).toEqual([])
 })
 
-test('Bookmarks and a reset in a second tab reach the first open Studio', async ({ page, context }) => {
-  const issues = errors(page)
-  await begin(page, 1)
-  await prove(page, 1)
+test('Completion and bookmarks sync across two open browser tabs', async ({ page, context }) => {
+  const issues = collectErrors(page)
+  await page.goto('/tracks/full-stack-web-dev/day-02')
   const other = await context.newPage()
-  const otherErrors = errors(other)
+  const otherIssues = collectErrors(other)
   await other.goto(page.url())
   await other.getByLabel('Flag for review').click()
+  await other.getByRole('button', { name: /Mark day 02 complete/i }).click()
   await expect(page.getByLabel('Flag for review')).toHaveAttribute('aria-pressed', 'true')
-  await other.getByLabel('Reset code').click()
-  await other.getByText('Restore starter').click()
-  await expect(page.getByText('All checks passed')).toHaveCount(0)
-  await expect(page.locator('.cm-content')).not.toContainText('<article')
-  await expect(page.getByText('Solved cleanly', { exact: true })).toBeVisible()
+  await expect(page.locator('.day-bar .solved')).toHaveText(/Completed/)
   await other.close()
-  expect([...issues, ...otherErrors]).toEqual([])
+  expect([...issues, ...otherIssues]).toEqual([])
 })
