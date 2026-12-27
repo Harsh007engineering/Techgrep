@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 600 436" fill="none">
+  <defs>
+    <linearGradient id="blue" x1="0" y1="0" x2="0.87" y2="1">
+      <stop stop-color="#87b9ff"/><stop offset=".36" stop-color="#488aff"/><stop offset="1" stop-color="#154de0"/>
+    </linearGradient>
+    <linearGradient id="edge">
+      <stop stop-color="#4781ff"/><stop offset=".46" stop-color="#2860e8"/><stop offset=".505" stop-color="#1746c5"/><stop offset=".98" stop-color="#1541bf"/><stop offset="1" stop-color="#3061e8"/>
+    </linearGradient>
+    <linearGradient id="ice" x2=".8" y2="1">
+      <stop stop-color="#fff"/><stop offset=".6" stop-color="#edf4ff"/><stop offset="1" stop-color="#c3daff"/>
+    </linearGradient>
+    <linearGradient id="iced">
+      <stop stop-color="#dbeaFF"/><stop offset=".44" stop-color="#b7d1ff"/><stop offset=".51" stop-color="#94b6f4"/><stop offset=".98" stop-color="#89a8ea"/><stop offset="1" stop-color="#abc7ff"/>
+    </linearGradient>
+    <linearGradient id="graphite" x2=".8" y2="1">
+      <stop stop-color="#566786"/><stop offset="1" stop-color="#212d48"/>
+    </linearGradient>
+    <linearGradient id="base">
+      <stop stop-color="#3c4868"/><stop offset=".44" stop-color="#27334b"/><stop offset=".515" stop-color="#141d36"/><stop offset=".96" stop-color="#111c34"/><stop offset="1" stop-color="#2b3754"/>
+    </linearGradient>
+    <linearGradient id="tile" x2=".5" y2="1">
+      <stop stop-color="#fff"/><stop offset=".8" stop-color="#f8faff"/><stop offset="1" stop-color="#edf2fa"/>
+    </linearGradient>
+    <filter id="drop" x="-70%" y="-70%" width="240%" height="260%"><feDropShadow dx="0" dy="12" stdDeviation="12" flood-color="#0e3080" flood-opacity=".19"/></filter>
+    <filter id="blur" x="-50%" y="-70%" width="200%" height="260%"><feGaussianBlur stdDeviation="13"/></filter>
+    <path id="face" d="M-139-9 -17-72Q0-81 17-72L139-9Q156 0 139 9L17 72Q0 81-17 72L-139 9Q-156 0-139-9Z"/>
+    <path id="skirt" d="M-147.5 0v21q0 5 8.5 9L-17 93Q0 102 17 93L139 30q8.5-4 8.5-9V0Z"/>
+    <path id="rim" d="M-147.5 0Q-147.5 5-139 9L-17 72Q0 81 17 72L139 9Q147.5 5 147.5 0"/>
+    <path id="plus" d="M-4 0h8M0-4v8" stroke="#7191bd" stroke-width="1.4"/>
+    <pattern id="grid" width="40" height="20" patternUnits="userSpaceOnUse">
+      <path d="M0 0 40 20 M40 0 0 20" stroke="#fff" stroke-opacity=".14" stroke-width=".8"/>
+    </pattern>
+    <g id="badge" filter="url(#drop)">
+      <rect x="-35" y="-32" width="70" height="70" rx="17" fill="#d4dfef" stroke="#b6c8e2"/>
+      <rect x="-35" y="-35" width="70" height="70" rx="17" fill="url(#tile)" stroke="#cad8ec"/>
+      <rect x="-33.5" y="-33.5" width="67" height="67" rx="16" stroke="white" stroke-width="2"/>
+    </g>
+  </defs>
+  <g stroke="#93afd5" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M295 215 83 106V75m230 132 205-106V68M301 211l-209 108m221-109 209 108" stroke-dasharray="4 5"/>
+    <path d="M22 245h45l60-31m274 55 87-45h90M113 380l90-47m255 46-84-43M169 53l69 35m193-42-67 34" stroke-dasharray="3 5"/>
+    <path d="m111 271 70-36m239-54 50-26h89M93 188h33l47 24m262 94 55 29h75M187 103l-33-17" stroke-opacity=".48"/>
+    <g fill="#e9f2ff" stroke="#83a6e6"><circle cx="22" cy="245" r="4"/><circle cx="113" cy="380" r="4"/><circle cx="578" cy="224" r="4"/><circle cx="458" cy="379" r="4"/><circle cx="169" cy="53" r="4"/><circle cx="431" cy="46" r="4"/></g>
+  </g>
+  <g fill="#467cf3"><circle cx="126" cy="188" r="3"/><circle cx="470" cy="155" r="3"/><circle cx="490" cy="335" r="3"/><circle cx="111" cy="271" r="3"/><circle cx="154" cy="86" r="3"/></g>
+  <use xlink:href="#plus" x="42" y="178"/><use xlink:href="#plus" x="544" y="191"/><use xlink:href="#plus" x="367" y="31"/><use xlink:href="#plus" x="218" y="394"/><use xlink:href="#plus" x="380" y="391"/>
+  <g transform="translate(300 277)">
+    <use xlink:href="#face" y="35" fill="#254987" opacity=".25" filter="url(#blur)"/>
+    <use xlink:href="#skirt" fill="url(#base)"/>
+    <use xlink:href="#face" fill="url(#graphite)" stroke="#6b7b9c"/>
+    <use xlink:href="#face" fill="url(#grid)" opacity=".5"/>
+    <use xlink:href="#rim" stroke="#8192b4" stroke-opacity=".7"/>
+    <g transform="matrix(1 .514 0 1 -123 28)" fill="#95ffdf"><circle r="2.8"/><circle cx="11" r="2.8"/><circle cx="22" r="2.8"/></g>
+    <path d="m94 43 34-17m-34 23 34-17" stroke="#435377" stroke-width="2" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(300 206)">
+    <use xlink:href="#face" y="46" fill="#041338" opacity=".7" filter="url(#blur)"/>
+    <use xlink:href="#skirt" fill="url(#iced)" stroke="#90afea"/>
+    <use xlink:href="#face" fill="url(#ice)" stroke="#a4c3f9"/>
+    <use xlink:href="#face" fill="url(#grid)"/>
+    <use xlink:href="#rim" stroke="#fff" stroke-width="2"/>
+    <use xlink:href="#rim" y="18" stroke="#f1f7ff" stroke-width="1.2"/>
+    <path d="m-128 25 21 11m6 3 7 4" stroke="#497bd6" stroke-width="3" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(300 135)">
+    <use xlink:href="#face" y="46" fill="#164ed1" opacity=".48" filter="url(#blur)"/>
+    <use xlink:href="#skirt" fill="url(#edge)" stroke="#275dd3"/>
+    <use xlink:href="#face" fill="url(#blue)" stroke="#508fff" stroke-width="1.5"/>
+    <use xlink:href="#face" fill="url(#grid)"/>
+    <use xlink:href="#face" transform="scale(.91)" stroke="#bddfff" stroke-opacity=".54"/>
+    <use xlink:href="#rim" stroke="#b5deff" stroke-width="1.6"/>
+    <use xlink:href="#rim" y="18" stroke="#84b1ff" stroke-opacity=".52"/>
+    <path d="m-127 26 24 12m5 3 5 3" stroke="#b4e1ff" stroke-width="3" stroke-linecap="round"/>
+    <g transform="matrix(1 .51 -1 .51 0 0)" stroke="white" stroke-width="10" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M-33-20-54 0-33 20M33-20 54 0 33 20M9-31-9 31" />
+    </g>
+  </g>
+  <g transform="translate(79 108) rotate(-10)">
+    <use xlink:href="#badge"/>
+    <path d="M-21-23h42L17 19 0 24-17 19Z" fill="#e85224"/><path d="M0-19h16l-3 35-13 4Z" fill="#fb702a"/>
+    <path d="M11-12H-11l1 11H10L9 10 0 13-9 10l-.4-4" stroke="white" stroke-width="4.6"/>
+  </g>
+  <g transform="translate(516 97) rotate(10)">
+    <use xlink:href="#badge"/>
+    <g stroke="#11abd5" stroke-width="2.6"><ellipse rx="25" ry="9.5"/><ellipse rx="25" ry="9.5" transform="rotate(60)"/><ellipse rx="25" ry="9.5" transform="rotate(120)"/></g>
+    <circle r="4.6" fill="#11abd5"/>
+  </g>
+  <g transform="translate(85 328) rotate(8)">
+    <use xlink:href="#badge"/><rect width="44" height="44" x="-22" y="-22" rx="4" fill="#ffda25"/>
+    <path d="M-4-1v12q0 7-7 4l-2-2M15 2C12-4 4-1 5 4S17 7 16 13C15 19 5 17 3 13" stroke="#17191e" stroke-width="3.8"/>
+  </g>
+  <g transform="translate(519 304) rotate(-9)">
+    <use xlink:href="#badge"/>
+    <path d="M0-24 21-12V12L0 24-21 12V-12Z" stroke="#4dab56" stroke-width="3.5" stroke-linejoin="round"/>
+    <path d="M-6-9V5q0 8-8 3m27-13C13-10 1-11 1-5S14-2 14 5C14 11 0 11 0 5" stroke="#4dab56" stroke-width="3.2" stroke-linecap="round"/>
+  </g>
+</svg>
