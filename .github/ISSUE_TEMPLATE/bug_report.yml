@@ -1,0 +1,33 @@
+name: Report a problem
+description: Report a lesson, workbench or launcher issue.
+body:
+  - type: markdown
+    attributes:
+      value: Please remove personal data and credentials. Keep exported progress files private.
+  - type: input
+    id: area
+    attributes:
+      label: Where did this happen?
+      placeholder: Day 32, live search preview
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Include the sequence of actions and any failing check names.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system and browser
+      description: For startup failures, include your Node.js version too.
+    validations:
+      required: true
