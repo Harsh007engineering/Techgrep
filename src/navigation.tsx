@@ -110,8 +110,16 @@ function Palette({ close }: { close: () => void }) {
       ...t.lessons!.map((l) => ({
         label: 'Day ' + two(l.day) + ' · ' + l.title,
         path: route(t.slug, l.day),
-        kind: l.style,
-        extra: 'day ' + l.day + ' ' + l.runner + ' ' + l.goal + ' ' + (l.project?.name || ''),
+        kind: l.kind,
+        extra:
+          'day ' +
+          l.day +
+          ' ' +
+          l.topics.join(' ') +
+          ' ' +
+          l.overview +
+          ' ' +
+          (l.project?.name || ''),
       })),
     ]),
     ...Object.entries(VisualizerRegistry).map(([id, v]) => ({
@@ -175,8 +183,8 @@ function Profile({ close, initial }: { close: () => void; initial?: string }) {
     <Modal title="Your workspace" onClose={close}>
       <div className="profile">
         <p>
-          Your drafts, predictions, bookmarks and results live in this browser. Export a backup to continue
-          on another device.
+          Your completed days, quiz answers, task checklists, and bookmarks live in this browser.
+          Export a backup to continue on another device.
         </p>
         <select
           value={slug}
@@ -234,8 +242,7 @@ function Profile({ close, initial }: { close: () => void; initial?: string }) {
         {pending != null && (
           <div className="confirm">
             <p>
-              Importing replaces progress for this track and can load saved code. Only import your own
-              trusted backup.
+              Importing replaces saved progress for this track. Only import a backup you trust.
             </p>
             <button
               className="btn primary"
@@ -255,11 +262,7 @@ function Profile({ close, initial }: { close: () => void; initial?: string }) {
         )}
         <p role="status">{message}</p>
         <h3>Shortcuts</h3>
-        {[
-          ['Search Techgrep', 'Ctrl / ⌘ K'],
-          ['Run tests', 'Ctrl / ⌘ Enter'],
-          ['Toggle hints', 'Ctrl / ⌘ Shift H'],
-        ].map(([a, b]) => (
+        {[['Search Techgrep', 'Ctrl / ⌘ K']].map(([a, b]) => (
           <div className="key-line" key={a}>
             {a}
             <kbd>{b}</kbd>

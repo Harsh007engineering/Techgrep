@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import {
   ArrowRight,
@@ -12,18 +13,19 @@ import {
   CalendarDays,
   ScanLine,
   Clock3,
+  Search,
 } from 'lucide-react'
 import { TrackRegistry, flagship, isLive, liveTracks, liveTrack } from './tracks'
 import { TrackIcon, Meta, Brand } from './ui'
 import { route, two, type Track } from './types'
-import { useProgress, type RecordDay } from './progress'
+import { isDayStarted, useProgress, type RecordDay } from './progress'
 import { VisualizerRegistry, Visualizer } from './xray'
 
 function Start({ track = flagship }: { track?: Track }) {
-  const { p, next, solved } = useProgress(track)
+  const { p, next, completed } = useProgress(track)
   return (
     <Link to={route(track.slug, next)} className="btn primary big">
-      {solved === track.lessons?.length
+      {completed === track.lessons?.length
         ? 'Review day ' + two(next)
         : p.last
           ? 'Resume day ' + two(next)
@@ -32,6 +34,7 @@ function Start({ track = flagship }: { track?: Track }) {
     </Link>
   )
 }
+
 function Catalog() {
   const { hash } = useLocation()
   return (
@@ -82,6 +85,7 @@ function Catalog() {
     </div>
   )
 }
+
 export function Home() {
   return (
     <main>
@@ -97,8 +101,8 @@ export function Home() {
               Development
             </h1>
             <p>
-              Go from HTML fundamentals to shipping full-stack MERN apps with interactive labs and
-              real-world projects.
+              Learn from HTML fundamentals to full-stack MERN applications across 90 structured daily
+              tutorials, worked examples, and topic-aligned practice.
             </p>
             <Meta track={flagship} />
             <div className="row hero-actions">
@@ -141,6 +145,7 @@ export function Home() {
     </main>
   )
 }
+
 export function Tracks() {
   return (
     <main className="wrap inner">
@@ -149,19 +154,20 @@ export function Tracks() {
         Catalog
       </div>
       <h1>Learning tracks</h1>
-      <p className="lead">Choose a path and learn by building, one day at a time.</p>
+      <p className="lead">Choose a path and learn step by step, one day at a time.</p>
       <Catalog />
       <Link to="/x-ray" className="lab-banner">
         <ScanLine />
         <div>
           <h3>Explore the X-Ray Lab</h3>
-          <p>Experiment with layouts, event queues, requests and more.</p>
+          <p>Optional interactive models for layouts, Git, the event loop, React, HTTP, and MongoDB.</p>
         </div>
         <ArrowRight />
       </Link>
     </main>
   )
 }
+
 export function Footer() {
   return (
     <footer className="wrap footer">
@@ -176,15 +182,16 @@ export function Footer() {
 }
 
 function Mastery({ track }: { track: Track }) {
-  const { p, solved, flags, next } = useProgress(track)
+  const { p, completed, inProgress, flags, next } = useProgress(track)
   const lessons = track.lessons!
   return (
     <div className="mastery">
       <div className="mastery-head">
-        <h3>Mastery grid</h3>
+        <h3>90-day progress grid</h3>
         <span>
-          <b>{solved}</b> / {lessons.length} {lessons.length === 1 ? 'day' : 'days'}
+          <b>{completed}</b> / {lessons.length} {lessons.length === 1 ? 'day' : 'days'} complete
         </span>
+        {inProgress > 0 && <span>{inProgress} in progress</span>}
         <span>
           <Bookmark size={14} />
           {flags} flagged
@@ -193,23 +200,25 @@ function Mastery({ track }: { track: Track }) {
       <div className="cells">
         {lessons.map((d) => {
           const state = p.days[d.day] || {}
+          const started = isDayStarted(state)
+          const statusLabel = state.completed
+            ? 'Completed'
+            : started
+              ? 'In progress'
+              : 'Not started'
           const label =
             'Day ' +
             two(d.day) +
             ' · ' +
             d.title +
             ' · ' +
-            (state.solved === 'clean'
-              ? 'Solved cleanly'
-              : state.solved
-                ? 'Solved with hints'
-                : 'Unsolved') +
+            statusLabel +
             (state.flagged ? ' · Flagged' : '')
           return (
             <Link
               className={
                 'cell ' +
-                (state.solved || '') +
+                (state.completed ? 'clean' : started ? 'assisted' : '') +
                 (state.flagged ? ' flag' : '') +
                 (d.day === next ? ' current' : '')
               }
@@ -226,15 +235,15 @@ function Mastery({ track }: { track: Track }) {
       <div className="legend">
         <span>
           <i />
-          Unsolved
+          Not started
         </span>
         <span>
           <i className="clean" />
-          Solved cleanly
+          Completed
         </span>
         <span>
           <i className="assisted" />
-          Solved with hints
+          In progress
         </span>
         <span>
           <i className="flag" />
@@ -244,28 +253,37 @@ function Mastery({ track }: { track: Track }) {
     </div>
   )
 }
+
 function DayRow({ day, track, state }: { day: number; track: Track; state: RecordDay }) {
   const lesson = track.lessons!.find((l) => l.day === day)!
+  const started = isDayStarted(state)
   return (
     <Link className="day-row" to={route(track.slug, day)}>
-      <span className="day-num">{state.solved ? <Check size={15} /> : two(day)}</span>
-      <span>{lesson.title}</span>
+      <span className={'day-num ' + (started ? 'started' : '')}>
+        {state.completed ? <Check size={15} /> : two(day)}
+      </span>
+      <div className="day-info">
+        <span className="day-title">{lesson.title}</span>
+        <span className="day-topics">{lesson.topics.slice(0, 3).join(' · ')}</span>
+      </div>
       {state.flagged && <Bookmark className="marked" size={16} />}
       <small>
         {lesson.project
           ? lesson.project.pr <= 6
-            ? 'PR ' + lesson.project.pr
+            ? 'Milestone ' + lesson.project.pr
             : 'Release review'
-          : lesson.style}
+          : lesson.kind}
+        {' · '}~{lesson.minutes}m
       </small>
       <ChevronRight size={16} />
     </Link>
   )
 }
+
 export function Progress() {
   const [params, change] = useSearchParams()
   const track = liveTrack(params.get('track') || '') ?? flagship
-  const { p, flags, solved, next } = useProgress(track)
+  const { p, flags, completed, inProgress, next } = useProgress(track)
   return (
     <main className="wrap inner">
       {liveTracks.length === 1 ? (
@@ -288,8 +306,9 @@ export function Progress() {
         <Start track={track} />
       </div>
       <p className="lead">
-        {solved} {solved === 1 ? 'day' : 'days'} complete · {flags} flagged for review ·{' '}
-        {solved === track.lessons.length ? 'Track complete' : 'Day ' + two(next) + ' up next'}
+        {completed} {completed === 1 ? 'day' : 'days'} complete · {inProgress} in progress · {flags}{' '}
+        flagged for review ·{' '}
+        {completed === track.lessons.length ? 'Track complete' : 'Day ' + two(next) + ' up next'}
       </p>
       <Mastery track={track} />
       <h2 className="space-head">Flagged for review</h2>
@@ -301,7 +320,7 @@ export function Progress() {
         ) : (
           <p className="empty">
             <Bookmark size={18} />
-            Use the bookmark in a lesson to save it here.
+            Use the bookmark in any daily tutorial to save it here.
           </p>
         )}
       </div>
@@ -309,8 +328,30 @@ export function Progress() {
     </main>
   )
 }
+
 export function Roadmap({ track }: { track: Track }) {
   const { p, next } = useProgress(track)
+  const [filter, setFilter] = useState('')
+  const q = filter.trim().toLowerCase()
+  const matches = (l: NonNullable<Track['lessons']>[number]) =>
+    !q ||
+    (
+      'day ' +
+      l.day +
+      ' ' +
+      two(l.day) +
+      ' ' +
+      l.title +
+      ' ' +
+      l.topics.join(' ') +
+      ' ' +
+      l.overview +
+      ' ' +
+      (l.project?.name || '')
+    )
+      .toLowerCase()
+      .includes(q)
+
   return (
     <main className="wrap inner roadmap">
       <Link className="crumb" to="/tracks">
@@ -323,11 +364,29 @@ export function Roadmap({ track }: { track: Track }) {
       </div>
       <Meta track={track} />
       <Mastery track={track} />
-      <h2 className="space-head">Course roadmap</h2>
+      <div className="roadmap-head">
+        <h2>Course roadmap</h2>
+        <label className="roadmap-filter">
+          <Search size={15} />
+          <input
+            type="search"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="Filter lessons or topics…"
+            aria-label="Filter lessons or topics"
+          />
+        </label>
+      </div>
       {track.phases?.map((phase, i) => {
-        const days = track.lessons!.filter((l) => l.day >= phase.start && l.day <= phase.end)
+        const allDays = track.lessons!.filter((l) => l.day >= phase.start && l.day <= phase.end)
+        const days = allDays.filter(matches)
+        if (q && !days.length) return null
         return (
-          <details className="phase" key={phase.name} open={phase.start <= next && next <= phase.end}>
+          <details
+            className="phase"
+            key={phase.name}
+            open={!!q || (phase.start <= next && next <= phase.end)}
+          >
             <summary>
               <span className="phase-index">{two(i + 1)}</span>
               <div>
@@ -338,7 +397,7 @@ export function Roadmap({ track }: { track: Track }) {
                 Days {phase.start}–{phase.end}
               </span>
               <small>
-                {days.filter((l) => p.days[l.day]?.solved).length} / {days.length}
+                {allDays.filter((l) => p.days[l.day]?.completed).length} / {allDays.length}
               </small>
               <ChevronDown size={18} />
             </summary>
@@ -347,7 +406,7 @@ export function Roadmap({ track }: { track: Track }) {
                 <div key={l.day}>
                   <div className="pr-head">
                     <b>{l.project.name}</b>
-                    <span>6 PRs · Release review</span>
+                    <span>6 milestones · Release review</span>
                   </div>
                   <DayRow day={l.day} track={track} state={p.days[l.day] || {}} />
                 </div>
@@ -358,9 +417,13 @@ export function Roadmap({ track }: { track: Track }) {
           </details>
         )
       })}
+      {q && !track.lessons!.some(matches) && (
+        <p className="empty panel">No lessons matched &ldquo;{filter}&rdquo;. Try another topic or day number.</p>
+      )}
     </main>
   )
 }
+
 export function XRayLab() {
   const { id } = useParams()
   if (id && !Object.hasOwn(VisualizerRegistry, id)) return <Missing />
@@ -369,10 +432,10 @@ export function XRayLab() {
     <main className="wrap inner xrays">
       <div className="eyebrow">
         <ScanLine size={16} />
-        Interactive models
+        Optional visualizers
       </div>
       <h1>X-Ray Lab</h1>
-      <p className="lead">Change one thing. Watch what moves through the system.</p>
+      <p className="lead">Explore how layouts, Git, the event loop, React, HTTP, and MongoDB behave interactively.</p>
       {v && id && (
         <div className="lab-open">
           <Link className="crumb" to="/x-ray">
@@ -395,6 +458,7 @@ export function XRayLab() {
     </main>
   )
 }
+
 export function Missing() {
   return (
     <main className="wrap inner">

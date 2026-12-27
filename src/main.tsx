@@ -13,8 +13,8 @@ import '@fontsource/ibm-plex-mono/latin-500.css'
 import './styles.css'
 import './xray/models.css'
 
-const Studio = lazy(() => import('./Studio'))
-function TrackView({ dark }: { dark: boolean }) {
+const LessonPage = lazy(() => import('./LessonPage'))
+function TrackView() {
   const { slug, day } = useParams()
   const track = liveTrack(slug)
   if (!track) return <Missing />
@@ -24,8 +24,8 @@ function TrackView({ dark }: { dark: boolean }) {
   )
   if (!lesson) return <Missing />
   return (
-    <Suspense fallback={<div className="loading">Opening studio…</div>}>
-      <Studio key={slug + day} track={track} lesson={lesson} dark={dark} />
+    <Suspense fallback={<div className="loading">Opening lesson…</div>}>
+      <LessonPage key={slug + day} track={track} lesson={lesson} />
     </Suspense>
   )
 }
@@ -65,7 +65,7 @@ function App() {
       <Routes>
         <Route path="/" element={<Home />} />
         <Route path="/tracks" element={<Tracks />} />
-        <Route path="/tracks/:slug/:day?" element={<TrackView dark={dark} />} />
+        <Route path="/tracks/:slug/:day?" element={<TrackView />} />
         <Route path="/progress" element={<Progress />} />
         <Route path="/x-ray/:id?" element={<XRayLab />} />
         <Route path="*" element={<Missing />} />

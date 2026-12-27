@@ -790,6 +790,65 @@ kbd {
 .space-head {
   margin: 44px 0 20px;
 }
+.roadmap-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 44px 0 20px;
+}
+.roadmap-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 0 12px;
+  height: 38px;
+  min-width: min(260px, 100%);
+  color: var(--muted);
+}
+.roadmap-filter input {
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+  width: 100%;
+  outline: none !important;
+}
+.roadmap-filter:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.day-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.day-title {
+  font-weight: 580;
+  color: var(--text);
+}
+.day-row:hover .day-title {
+  color: var(--accent);
+}
+.day-topics {
+  font-size: 12.5px;
+  font-weight: 430;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.day-num.started {
+  background: var(--selected);
+  color: var(--accent);
+}
 .empty {
   padding: 28px;
   display: flex;
@@ -857,20 +916,25 @@ kbd {
 .phase p {
   margin-top: 3px;
 }
-.day-row {
-  font-size: 14px;
-  font-weight: 550;
-  padding: 15px 26px;
-  gap: 16px;
-}
+  .day-row {
+    font-size: 14px;
+    font-weight: 550;
+    padding: 15px 26px;
+    gap: 16px;
+    align-items: center;
+  }
 .day-row + .day-row,
 .phase .day-row {
   border-top: 1px solid var(--line);
 }
-.day-row small {
-  margin-left: auto;
-  font-weight: 450;
-}
+  .day-row small {
+    margin-left: auto;
+    font-weight: 450;
+    white-space: nowrap;
+  }
+  .day-row .marked {
+    flex-shrink: 0;
+  }
 .day-row svg:last-child:not(.day-num svg) {
   color: var(--muted);
 }
