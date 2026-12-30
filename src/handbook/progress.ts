@@ -1,0 +1,77 @@
+import { useSyncExternalStore } from 'react'
+
+const KEY = 'techgrep:handbook:v1'
+
+export type HandbookProgress = {
+  completed: Record<string, boolean>
+  bookmarks: Record<string, boolean>
+  last?: string
+}
+
+const listeners = new Set<() => void>()
+let cache: HandbookProgress | null = null
+
+function load(): HandbookProgress {
+  if (cache) return cache
+  try {
+    const raw = localStorage.getItem(KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      if (parsed && typeof parsed === 'object') {
+        cache = {
+          completed: parsed.completed && typeof parsed.completed === 'object' ? parsed.completed : {},
+          bookmarks: parsed.bookmarks && typeof parsed.bookmarks === 'object' ? parsed.bookmarks : {},
+          last: typeof parsed.last === 'string' ? parsed.last : undefined,
+        }
+        return cache
+      }
+    }
+  } catch {}
+  cache = { completed: {}, bookmarks: {} }
+  return cache
+}
+
+function save(next: HandbookProgress) {
+  cache = next
+  try {
+    localStorage.setItem(KEY, JSON.stringify(next))
+  } catch {}
+  listeners.forEach((fn) => fn())
+}
+
+function subscribe(fn: () => void) {
+  listeners.add(fn)
+  return () => {
+    listeners.delete(fn)
+  }
+}
+
+export function useHandbookProgress() {
+  const progress = useSyncExternalStore(subscribe, load, load)
+  return {
+    progress,
+    isCompleted: (slug: string) => !!progress.completed[slug],
+    isBookmarked: (slug: string) => !!progress.bookmarks[slug],
+    completedCount: Object.values(progress.completed).filter(Boolean).length,
+    bookmarkedCount: Object.values(progress.bookmarks).filter(Boolean).length,
+    toggleCompleted(slug: string) {
+      const cur = load()
+      save({
+        ...cur,
+        completed: { ...cur.completed, [slug]: !cur.completed[slug] },
+      })
+    },
+    toggleBookmark(slug: string) {
+      const cur = load()
+      save({
+        ...cur,
+        bookmarks: { ...cur.bookmarks, [slug]: !cur.bookmarks[slug] },
+      })
+    },
+    markVisited(slug: string) {
+      const cur = load()
+      if (cur.last === slug) return
+      save({ ...cur, last: slug })
+    },
+  }
+}
