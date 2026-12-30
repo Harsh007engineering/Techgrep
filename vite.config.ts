@@ -16,7 +16,10 @@ export default defineConfig({
     rolldownOptions: {
       output: {
         codeSplitting: {
-          groups: [{ name: 'curriculum', test: /curriculum[\\/]/ }],
+          groups: [
+            { name: 'curriculum', test: /curriculum[\\/]/ },
+            { name: 'handbook', test: /src[\\/]handbook[\\/]content[\\/]/ },
+          ],
         },
       },
     },

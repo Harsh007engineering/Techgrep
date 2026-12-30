@@ -1,91 +1,179 @@
 import { test, expect, type Page } from '@playwright/test'
 
-function collectErrors(page: Page) {
+function collectIssues(page: Page) {
   const issues: string[] = []
-  page.on('pageerror', (err) => issues.push(err.message))
+  page.on('pageerror', (err) => issues.push(`pageerror: ${err.message}`))
   page.on('console', (msg) => {
-    if (msg.type() === 'error') issues.push(msg.text())
+    if (msg.type() === 'error') issues.push(`console.error: ${msg.text()}`)
+  })
+  page.on('requestfailed', (req) => {
+    // Ignore aborted navigations caused by Playwright transitions
+    if (!req.failure()?.errorText?.includes('ABORTED')) {
+      issues.push(`requestfailed: ${req.url()} (${req.failure()?.errorText})`)
+    }
   })
   return issues
 }
 
-test('Home highlights the Ultimate Web Development Handbook and links all 4 parts', async ({ page }) => {
-  const issues = collectErrors(page)
+test('Home uses independent Techgrep branding and showcases all 4 Handbook chapters', async ({
+  page,
+}) => {
+  const issues = collectIssues(page)
   await page.goto('/')
+  const bodyText = await page.locator('body').innerText()
+  expect(bodyText.toLowerCase()).not.toContain('codewithharry')
+  expect(bodyText.toLowerCase()).not.toContain('code with harry')
   await expect(page.getByRole('link', { name: /Open Handbook/i })).toBeVisible()
   await expect(page.getByRole('link', { name: /Live Playground/i })).toBeVisible()
   await expect(page.locator('.home-hb-card')).toHaveCount(4)
   expect(issues).toEqual([])
 })
 
-test('Handbook index lists all 81 chapters and filters by part and search', async ({ page }) => {
-  const issues = collectErrors(page)
+test('Handbook opens on Learning Tracks page and drills into Chapters -> Topics', async ({
+  page,
+}) => {
+  const issues = collectIssues(page)
   await page.goto('/handbook')
-  await expect(page.locator('main h1')).toHaveText('The Ultimate Web Development Handbook')
-  await expect(page.locator('.hb-card')).toHaveCount(81)
+  await expect(page.locator('main h1')).toHaveText('Handbook Learning Tracks')
+  await expect(page.locator('.hb-track-card.live')).toHaveCount(1)
+  await expect(page.locator('.hb-track-card.planned')).toHaveCount(4)
 
-  await page.getByRole('tab', { name: /HTML5/ }).click()
-  await expect(page.locator('.hb-card')).toHaveCount(18)
+  // Must explicitly select Full-Stack Web Development track
+  await page.locator('.hb-track-card.live').click()
+  await expect(page).toHaveURL(/\/handbook\/full-stack-web-dev$/)
+  await expect(page.locator('main h1')).toHaveText('Full-Stack Web Development')
+  await expect(page.locator('.hb-breadcrumbs')).toContainText('Handbook')
 
-  await page.getByRole('tab', { name: /Backend/ }).click()
-  await expect(page.locator('.hb-card')).toHaveCount(15)
+  // Expand all chapters by filtering or checking Chapter 1..4 accordions
+  await expect(page.locator('.hb-chapter-accordion')).toHaveCount(4)
+  await page.getByLabel('Search handbook topics').fill('Flexbox')
+  await expect(page.locator('.hb-topic-row')).toHaveCount(1)
+  await expect(page.locator('.hb-topic-row')).toContainText('Flexbox in CSS')
 
-  await page.getByRole('tab', { name: /All/ }).click()
-  await page.getByLabel('Search handbook chapters').fill('Flexbox')
-  await expect(page.locator('.hb-card')).toHaveCount(1)
-  await expect(page.locator('.hb-card')).toContainText('Flexbox in CSS')
+  // Legacy slug redirects cleanly into track/topic path
+  await page.goto('/handbook/intro-to-html')
+  await expect(page).toHaveURL(/\/handbook\/full-stack-web-dev\/intro-to-html$/)
   expect(issues).toEqual([])
 })
 
-test('HTML chapter renders sandboxed live preview and inline code runner drawer', async ({ page }) => {
-  const issues = collectErrors(page)
-  await page.goto('/handbook/intro-to-html')
+test('Topic reader renders full pedagogical sections, sidebar, focus mode, and persistence', async ({
+  page,
+}) => {
+  const issues = collectIssues(page)
+  await page.goto('/handbook/full-stack-web-dev/intro-to-html')
   await expect(page.locator('main h1')).toHaveText('Introduction to HTML')
-  const frame = page.locator('.runner-iframe').first()
-  await expect(frame).toHaveAttribute('sandbox', 'allow-scripts')
+  await expect(page.locator('.hb-breadcrumbs')).toContainText('HTML5 Foundations')
+  await expect(page.locator('.hb-sidebar')).toBeVisible()
+  await expect(page.locator('.hb-objectives')).toBeVisible()
+  await expect(page.locator('.hb-mistake-card').first()).toBeVisible()
+  await expect(page.locator('.hb-practice-card').first()).toBeVisible()
+  await expect(page.locator('.hb-revision-box')).toBeVisible()
 
-  // Inline code card runner expands cleanly
+  // Inline code example expands live editor
   const runBtn = page.locator('.hb-run-btn').first()
   await runBtn.click()
   await expect(page.locator('.hb-run-wrapper.expanded .runner-card')).toBeVisible()
 
-  // Progress toggle persists
-  await page.getByRole('button', { name: /Mark chapter complete/i }).first().click()
+  // Sandboxed iframe uses allow-scripts ONLY
+  const frame = page.locator('.runner-iframe').first()
+  await expect(frame).toHaveAttribute('sandbox', 'allow-scripts')
+
+  // Focus mode hides sidebar
+  await page.getByRole('button', { name: /Enter focus reading mode/i }).click()
+  await expect(page.locator('.hb-sidebar')).toBeHidden()
+  await page.getByRole('button', { name: /Show sidebar navigation/i }).click()
+  await expect(page.locator('.hb-sidebar')).toBeVisible()
+
+  // Quiz answer persists
+  await page.locator('.hb-quiz-stack .quiz-option').first().click()
+  await expect(page.locator('.quiz-explanation').first()).toBeVisible()
+
+  // Mark topic complete persists
+  await page.getByRole('button', { name: /Mark topic complete/i }).click()
   await expect(page.locator('.day-bar .solved')).toContainText('Completed')
   expect(issues).toEqual([])
 })
 
-test('JavaScript localStorage chapter executes live and populates storage inspector', async ({ page }) => {
-  const issues = collectErrors(page)
-  await page.goto('/handbook/working-with-localstorage')
-  await expect(page.locator('.runner-console')).toContainText('storedUser.name: Harry')
+test('Code editor supports edit+execute, infinite loop guard, font size, format, fullscreen, and persistence', async ({
+  page,
+}) => {
+  const issues = collectIssues(page)
+  await page.goto('/handbook/full-stack-web-dev/working-with-localstorage')
+  await expect(page.locator('.runner-console')).toContainText('storedUser.name: Aarav')
   await page.getByRole('tab', { name: /localStorage/ }).click()
-  await expect(page.locator('.mongo-col-panel')).toContainText('"username": "haris"')
-  expect(issues).toEqual([])
+  await expect(page.locator('.mongo-col-panel')).toContainText('"username": "alex"')
+  await page.getByRole('tab', { name: /Actual Output/ }).click()
+
+  // Font size control
+  const readout = page.locator('.runner-font-readout')
+  await expect(readout).toHaveText('13px')
+  await page.getByRole('button', { name: 'Increase font size' }).click()
+  await expect(readout).toHaveText('14px')
+
+  // Keyboard shortcuts drawer
+  await page.getByRole('button', { name: 'Keyboard shortcuts' }).click()
+  await expect(page.locator('.runner-shortcuts')).toBeVisible()
+  await page.getByRole('button', { name: 'Close shortcuts' }).click()
+
+  // Fullscreen toggle + Escape
+  await page.getByRole('button', { name: 'Open fullscreen editor' }).click()
+  await expect(page.locator('.runner-card.fullscreen')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.runner-card.fullscreen')).toHaveCount(0)
+
+  // Modify JS code -> verify output updates -> survives reload -> Reset restores original
+  const editor = page.locator('.cm-content').first()
+  await editor.click()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.type('console.log("MODIFIED_LIVE_OK", 40 + 2);')
+  await page.getByRole('button', { name: 'Run', exact: true }).click()
+  await expect(page.locator('.runner-console')).toContainText('MODIFIED_LIVE_OK 42')
+  await expect(page.locator('.runner-edited')).toBeVisible()
+
+  await page.reload()
+  await expect(page.locator('.runner-console')).toContainText('MODIFIED_LIVE_OK 42')
+
+  // Infinite loop protection halts cleanly without hanging the tab
+  await page.locator('.cm-content').first().click()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.type('while (true) {}')
+  await page.getByRole('button', { name: 'Run', exact: true }).click()
+  await expect(page.locator('.runner-console')).toContainText('infinite loop', { timeout: 6000 })
+
+  // Format button runs Prettier without error
+  await page.locator('.cm-content').first().click()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.type('const x=1+2;console.log(x)')
+  await page.getByRole('button', { name: 'Format code' }).click()
+  await expect(page.locator('.cm-content').first()).toContainText('const x = 1 + 2;')
+
+  // Reset restores original example
+  await page.getByRole('button', { name: 'Reset' }).click()
+  await expect(page.locator('.runner-console')).toContainText('storedUser.name: Aarav')
+  expect(issues.filter((m) => !m.includes('possible infinite loop'))).toEqual([])
 })
 
-test('Express routing chapter simulates HTTP requests and dynamic params/query', async ({ page }) => {
-  const issues = collectErrors(page)
-  await page.goto('/handbook/routing-in-expressjs')
+test('Express routing Worker handles params/query and MongoDB Worker runs mingo queries', async ({
+  page,
+}) => {
+  const issues = collectIssues(page)
+  await page.goto('/handbook/full-stack-web-dev/routing-in-expressjs')
   await expect(page.locator('.http-body')).toContainText('You searched for node')
-
   await page.getByRole('button', { name: 'GET /user/:id' }).click()
   await expect(page.locator('.http-status')).toContainText('HTTP 200')
   await expect(page.locator('.http-body')).toContainText('User ID is 42')
-  expect(issues).toEqual([])
-})
 
-test('MongoDB chapter executes real mingo queries against pre-seeded school DB', async ({ page }) => {
-  const issues = collectErrors(page)
-  await page.goto('/handbook/mongodb-query-operators-filtering')
+  await page.goto('/handbook/full-stack-web-dev/mongodb-query-operators-filtering')
   await expect(page.locator('.runner-console')).toContainText('Fatima')
   await page.getByRole('tab', { name: /Collections/ }).click()
   await expect(page.locator('.mongo-col-panel')).toContainText('Ali')
   expect(issues).toEqual([])
 })
 
-test('Playground loads presets across modes and 90-day lessons link to Handbook', async ({ page }) => {
-  const issues = collectErrors(page)
+test('Playground loads presets across modes and 90-day lessons cross-link to Handbook', async ({
+  page,
+}) => {
+  const issues = collectIssues(page)
   await page.goto('/playground?preset=mongodb-create-and-read')
   await expect(page.locator('.runner-console')).toContainText('Priya')
 
