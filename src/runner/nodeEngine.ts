@@ -1,35 +1,35 @@
-export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE'
+import { instrumentLoopGuard } from './loopGuard'
+
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH'
 
 export interface SimulatedResponse {
   status: number
   headers: Record<string, string>
   body: string
   matchedRoute?: string
+  durationMs: number
 }
 
-export interface NodeServerHandle {
+export interface NodeServerInfo {
   port: number
   kind: 'express' | 'http'
   routes: { method: string; path: string }[]
+}
+
+export interface NodeServerHandle extends NodeServerInfo {
   request: (method: HttpMethod, rawUrl: string, body?: string) => SimulatedResponse
 }
 
 export interface NodeRunResult {
   logs: { level: 'log' | 'error' | 'info'; text: string }[]
   server?: NodeServerHandle
-}
-
-type RouteEntry = {
-  method: string
-  path: string
-  regex: RegExp
-  paramNames: string[]
-  handler: (req: SimReq, res: SimRes) => void
+  durationMs: number
 }
 
 type SimReq = {
   method: string
   url: string
+  originalUrl: string
   path: string
   params: Record<string, string>
   query: Record<string, string>
@@ -39,11 +39,25 @@ type SimReq = {
 
 type SimRes = {
   statusCode: number
+  headersSent: boolean
   setHeader: (k: string, v: string) => void
+  getHeader: (k: string) => string | undefined
   status: (code: number) => SimRes
   send: (body: unknown) => void
   json: (body: unknown) => void
   end: (body?: unknown) => void
+}
+
+type NextFn = (err?: unknown) => void
+
+type MiddlewareEntry = {
+  kind: 'mw' | 'route'
+  method: string
+  prefix?: string
+  path?: string
+  regex?: RegExp
+  paramNames: string[]
+  handler: (req: SimReq, res: SimRes, next: NextFn) => void
 }
 
 function compileRoute(pattern: string): { regex: RegExp; paramNames: string[] } {
@@ -58,26 +72,24 @@ function compileRoute(pattern: string): { regex: RegExp; paramNames: string[] } 
   return { regex: new RegExp(final), paramNames }
 }
 
-/** Tiny transform so simple ESM examples from the handbook (export/import) run cleanly in the browser simulator. */
+/** Transforms simple ESM syntax so handbook ESM examples run cleanly in the browser Worker. */
 function transformSimpleEsm(code: string): string {
   let out = code
-  // import { a, b } from './math.mjs'
   out = out.replace(/import\s+\{([^}]+)\}\s+from\s+(['"])([^'"]+)\2\s*;?/g, (_m, names, _q, mod) => {
     return `const {${names}} = require('${mod}');`
   })
-  // import foo from './mod'
-  out = out.replace(/import\s+([A-Za-z_$][\w$]*)\s+from\s+(['"])([^'"]+)\2\s*;?/g, (_m, name, _q, mod) => {
-    return `const __imp_${name} = require('${mod}'); const ${name} = __imp_${name}.default ?? __imp_${name};`
-  })
-  // export function foo(...)
+  out = out.replace(
+    /import\s+([A-Za-z_$][\w$]*)\s+from\s+(['"])([^'"]+)\2\s*;?/g,
+    (_m, name, _q, mod) => {
+      return `const __imp_${name} = require('${mod}'); const ${name} = __imp_${name}.default ?? __imp_${name};`
+    },
+  )
   out = out.replace(/export\s+function\s+([A-Za-z_$][\w$]*)/g, (_m, name) => {
     return `exports.${name} = function ${name}`
   })
-  // export const/let/var foo = ...
   out = out.replace(/export\s+(const|let|var)\s+([A-Za-z_$][\w$]*)\s*=/g, (_m, kw, name) => {
     return `${kw} ${name} = exports.${name} =`
   })
-  // export default ...
   out = out.replace(/export\s+default\s+/g, 'module.exports = ')
   return out
 }
@@ -94,119 +106,289 @@ function fmt(val: unknown): string {
   }
 }
 
+function extractLine(err: unknown): number | undefined {
+  const stack = err instanceof Error && err.stack ? err.stack : ''
+  const m = stack.match(/<anonymous>:(\d+):\d+/)
+  if (!m) return undefined
+  const n = parseInt(m[1], 10)
+  return n > 2 ? n - 2 : 1
+}
+
 export function runNodeSimulation(
   code: string,
   opts?: { entry?: string; files?: Record<string, string> },
 ): NodeRunResult {
+  const start = performance.now()
   const logs: NodeRunResult['logs'] = []
   const entry = opts?.entry || 'app.js'
   const vfs: Record<string, string> = {
-    'file.txt': 'Hello from virtual file.txt!\nThis file is provided by the in-browser Node.js simulator.',
+    'file.txt':
+      'Hello from virtual file.txt!\nThis file lives inside the isolated Node.js Worker filesystem.',
     ...(opts?.files || {}),
     [entry]: code,
   }
   let server: NodeServerHandle | undefined
+  let loopTicks = 0
+  let loopStart = Date.now()
+  const tick = () => {
+    loopTicks++
+    if (loopTicks > 250000 || Date.now() - loopStart > 1500) {
+      throw new Error('Execution halted: possible infinite loop (> 1.5s or 250k iterations).')
+    }
+  }
+
+  class MiniEventEmitter {
+    private map = new Map<string, ((...args: unknown[]) => void)[]>()
+    on(event: string, fn: (...args: unknown[]) => void) {
+      const list = this.map.get(event) || []
+      list.push(fn)
+      this.map.set(event, list)
+      return this
+    }
+    once(event: string, fn: (...args: unknown[]) => void) {
+      const wrapper = (...args: unknown[]) => {
+        this.off(event, wrapper)
+        fn(...args)
+      }
+      return this.on(event, wrapper)
+    }
+    off(event: string, fn: (...args: unknown[]) => void) {
+      const list = this.map.get(event) || []
+      this.map.set(
+        event,
+        list.filter((f) => f !== fn),
+      )
+      return this
+    }
+    emit(event: string, ...args: unknown[]) {
+      const list = this.map.get(event) || []
+      list.forEach((fn) => fn(...args))
+      return list.length > 0
+    }
+  }
 
   const makeExpressApp = () => {
-    const routes: RouteEntry[] = []
+    const stack: MiddlewareEntry[] = []
+    const routesMeta: { method: string; path: string }[] = []
+
+    const addRoute = (method: string, path: string, handlers: MiddlewareEntry['handler'][]) => {
+      const { regex, paramNames } = compileRoute(path)
+      routesMeta.push({ method, path })
+      for (const h of handlers) {
+        stack.push({ kind: 'route', method, path, regex, paramNames, handler: h })
+      }
+    }
+
     const app = {
-      use(..._args: unknown[]) {
+      use(...args: unknown[]) {
+        if (typeof args[0] === 'string') {
+          const prefix = args[0]
+          for (const fn of args.slice(1)) {
+            if (typeof fn === 'function') {
+              stack.push({
+                kind: 'mw',
+                method: 'ANY',
+                prefix,
+                paramNames: [],
+                handler: fn as MiddlewareEntry['handler'],
+              })
+            }
+          }
+        } else {
+          for (const fn of args) {
+            if (typeof fn === 'function') {
+              stack.push({
+                kind: 'mw',
+                method: 'ANY',
+                prefix: '/',
+                paramNames: [],
+                handler: fn as MiddlewareEntry['handler'],
+              })
+            }
+          }
+        }
         return app
       },
-      get(path: string, handler: RouteEntry['handler']) {
-        const { regex, paramNames } = compileRoute(path)
-        routes.push({ method: 'GET', path, regex, paramNames, handler })
+      get: (path: string, ...handlers: MiddlewareEntry['handler'][]) => {
+        addRoute('GET', path, handlers)
         return app
       },
-      post(path: string, handler: RouteEntry['handler']) {
-        const { regex, paramNames } = compileRoute(path)
-        routes.push({ method: 'POST', path, regex, paramNames, handler })
+      post: (path: string, ...handlers: MiddlewareEntry['handler'][]) => {
+        addRoute('POST', path, handlers)
         return app
       },
-      put(path: string, handler: RouteEntry['handler']) {
-        const { regex, paramNames } = compileRoute(path)
-        routes.push({ method: 'PUT', path, regex, paramNames, handler })
+      put: (path: string, ...handlers: MiddlewareEntry['handler'][]) => {
+        addRoute('PUT', path, handlers)
         return app
       },
-      delete(path: string, handler: RouteEntry['handler']) {
-        const { regex, paramNames } = compileRoute(path)
-        routes.push({ method: 'DELETE', path, regex, paramNames, handler })
+      delete: (path: string, ...handlers: MiddlewareEntry['handler'][]) => {
+        addRoute('DELETE', path, handlers)
+        return app
+      },
+      patch: (path: string, ...handlers: MiddlewareEntry['handler'][]) => {
+        addRoute('PATCH', path, handlers)
+        return app
+      },
+      all: (path: string, ...handlers: MiddlewareEntry['handler'][]) => {
+        addRoute('ANY', path, handlers)
         return app
       },
       listen(port = 3000, cb?: () => void) {
         server = {
           port: Number(port) || 3000,
           kind: 'express',
-          routes: routes.map((r) => ({ method: r.method, path: r.path })),
+          routes: [...routesMeta],
           request(method, rawUrl, rawBody) {
-            const url = new URL(rawUrl.startsWith('/') ? rawUrl : '/' + rawUrl, `http://localhost:${port}`)
+            const reqStart = performance.now()
+            loopTicks = 0
+            loopStart = Date.now()
+            const url = new URL(
+              rawUrl.startsWith('/') ? rawUrl : '/' + rawUrl,
+              `http://localhost:${port}`,
+            )
             const query: Record<string, string> = {}
             url.searchParams.forEach((v, k) => {
               query[k] = v
             })
             let parsedBody: unknown = rawBody
+            const reqHeaders: Record<string, string> = {}
             if (rawBody) {
+              reqHeaders['content-type'] = 'application/json'
               try {
                 parsedBody = JSON.parse(rawBody)
               } catch {}
             }
-            for (const r of routes) {
-              if (r.method !== method) continue
-              const match = url.pathname.match(r.regex)
-              if (match) {
-                const params: Record<string, string> = {}
-                r.paramNames.forEach((name, idx) => {
-                  params[name] = decodeURIComponent(match[idx + 1] || '')
-                })
-                let status = 200
-                const headers: Record<string, string> = { 'Content-Type': 'text/html; charset=utf-8' }
-                let body = ''
-                const req: SimReq = { method, url: rawUrl, path: url.pathname, params, query, headers: {}, body: parsedBody }
-                const res: SimRes = {
-                  statusCode: 200,
-                  setHeader(k, v) {
-                    headers[k] = v
-                  },
-                  status(c) {
-                    status = c
-                    this.statusCode = c
-                    return this
-                  },
-                  send(data) {
-                    if (typeof data === 'object' && data !== null) {
-                      headers['Content-Type'] = 'application/json'
-                      body = JSON.stringify(data, null, 2)
-                    } else {
-                      headers['Content-Type'] = 'text/plain; charset=utf-8'
-                      body = String(data ?? '')
-                    }
-                  },
-                  json(data) {
-                    headers['Content-Type'] = 'application/json'
-                    body = JSON.stringify(data, null, 2)
-                  },
-                  end(data) {
-                    if (data !== undefined) body += String(data)
-                  },
+            let status = 200
+            const headers: Record<string, string> = { 'Content-Type': 'text/html; charset=utf-8' }
+            let body = ''
+            let finished = false
+            let matchedRoute: string | undefined
+
+            const req: SimReq = {
+              method,
+              url: rawUrl,
+              originalUrl: rawUrl,
+              path: url.pathname,
+              params: {},
+              query,
+              headers: reqHeaders,
+              body: parsedBody,
+            }
+            const res: SimRes = {
+              statusCode: 200,
+              headersSent: false,
+              setHeader(k, v) {
+                headers[k] = v
+              },
+              getHeader(k) {
+                return headers[k]
+              },
+              status(c) {
+                status = c
+                this.statusCode = c
+                return this
+              },
+              send(data) {
+                finished = true
+                this.headersSent = true
+                if (typeof data === 'object' && data !== null) {
+                  headers['Content-Type'] = 'application/json'
+                  body = JSON.stringify(data, null, 2)
+                } else {
+                  headers['Content-Type'] =
+                    typeof data === 'string' && /<[^>]+>/.test(data)
+                      ? 'text/html; charset=utf-8'
+                      : 'text/plain; charset=utf-8'
+                  body = String(data ?? '')
                 }
-                try {
-                  r.handler(req, res)
-                  status = res.statusCode !== 200 && status === 200 ? res.statusCode : status
-                } catch (e) {
-                  return {
-                    status: 500,
-                    headers: { 'Content-Type': 'text/plain' },
-                    body: 'Handler Error: ' + (e as Error).message,
-                    matchedRoute: `${r.method} ${r.path}`,
+              },
+              json(data) {
+                finished = true
+                this.headersSent = true
+                headers['Content-Type'] = 'application/json'
+                body = JSON.stringify(data, null, 2)
+              },
+              end(data) {
+                finished = true
+                this.headersSent = true
+                if (data !== undefined) body += String(data)
+              },
+            }
+
+            let idx = 0
+            const next = (err?: unknown) => {
+              if (err) {
+                status = 500
+                headers['Content-Type'] = 'text/plain; charset=utf-8'
+                body = err instanceof Error ? err.message : String(err)
+                finished = true
+                return
+              }
+              while (idx < stack.length && !finished) {
+                const layer = stack[idx++]
+                if (layer.kind === 'mw') {
+                  const prefix = layer.prefix || '/'
+                  if (prefix === '/' || url.pathname === prefix || url.pathname.startsWith(prefix + '/')) {
+                    let calledNext = false
+                    try {
+                      layer.handler(req, res, (e) => {
+                        calledNext = true
+                        next(e)
+                      })
+                    } catch (e) {
+                      next(e)
+                      return
+                    }
+                    if (!calledNext) return
+                  }
+                } else if (
+                  (layer.method === 'ANY' || layer.method === method) &&
+                  layer.regex
+                ) {
+                  const match = url.pathname.match(layer.regex)
+                  if (match) {
+                    const params: Record<string, string> = {}
+                    layer.paramNames.forEach((name, i) => {
+                      params[name] = decodeURIComponent(match[i + 1] || '')
+                    })
+                    req.params = params
+                    matchedRoute = `${layer.method} ${layer.path}`
+                    let calledNext = false
+                    try {
+                      layer.handler(req, res, (e) => {
+                        calledNext = true
+                        next(e)
+                      })
+                      status = res.statusCode !== 200 && status === 200 ? res.statusCode : status
+                    } catch (e) {
+                      return void (
+                        (status = 500),
+                        (headers['Content-Type'] = 'text/plain; charset=utf-8'),
+                        (body = 'Handler Error: ' + (e as Error).message),
+                        (finished = true)
+                      )
+                    }
+                    if (!calledNext) return
                   }
                 }
-                return { status, headers, body, matchedRoute: `${r.method} ${r.path}` }
+              }
+            }
+            next()
+
+            if (!finished) {
+              return {
+                status: 404,
+                headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+                body: `Cannot ${method} ${url.pathname}`,
+                durationMs: Math.round(performance.now() - reqStart),
               }
             }
             return {
-              status: 404,
-              headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-              body: `Cannot ${method} ${url.pathname}`,
+              status,
+              headers,
+              body,
+              matchedRoute,
+              durationMs: Math.round(performance.now() - reqStart),
             }
           },
         }
@@ -218,8 +400,16 @@ export function runNodeSimulation(
   }
 
   const fakeExpress = Object.assign(() => makeExpressApp(), {
-    json: () => () => {},
-    static: () => () => {},
+    json: () => (req: SimReq, _res: SimRes, next: NextFn) => {
+      if (typeof req.body === 'string' && req.body.trim()) {
+        try {
+          req.body = JSON.parse(req.body)
+        } catch {}
+      }
+      next()
+    },
+    urlencoded: () => (_req: SimReq, _res: SimRes, next: NextFn) => next(),
+    static: () => (_req: SimReq, _res: SimRes, next: NextFn) => next(),
   })
 
   const fakeHttp = {
@@ -231,40 +421,72 @@ export function runNodeSimulation(
             kind: 'http',
             routes: [{ method: 'ANY', path: '*' }],
             request(method, rawUrl, rawBody) {
-              const url = new URL(rawUrl.startsWith('/') ? rawUrl : '/' + rawUrl, `http://localhost:${port}`)
+              const reqStart = performance.now()
+              loopTicks = 0
+              loopStart = Date.now()
+              const url = new URL(
+                rawUrl.startsWith('/') ? rawUrl : '/' + rawUrl,
+                `http://localhost:${port}`,
+              )
               const query: Record<string, string> = {}
               url.searchParams.forEach((v, k) => {
                 query[k] = v
               })
               const headers: Record<string, string> = {}
               let body = ''
-              const req: SimReq = { method, url: rawUrl, path: url.pathname, params: {}, query, headers: {}, body: rawBody }
+              const req: SimReq = {
+                method,
+                url: rawUrl,
+                originalUrl: rawUrl,
+                path: url.pathname,
+                params: {},
+                query,
+                headers: {},
+                body: rawBody,
+              }
               const res: SimRes = {
                 statusCode: 200,
+                headersSent: false,
                 setHeader(k, v) {
                   headers[k] = v
+                },
+                getHeader(k) {
+                  return headers[k]
                 },
                 status(c) {
                   this.statusCode = c
                   return this
                 },
                 send(d) {
+                  this.headersSent = true
                   body = fmt(d)
                 },
                 json(d) {
+                  this.headersSent = true
                   headers['Content-Type'] = 'application/json'
                   body = JSON.stringify(d, null, 2)
                 },
                 end(d) {
+                  this.headersSent = true
                   if (d !== undefined) body += String(d)
                 },
               }
               try {
                 handler(req, res)
               } catch (e) {
-                return { status: 500, headers: { 'Content-Type': 'text/plain' }, body: (e as Error).message }
+                return {
+                  status: 500,
+                  headers: { 'Content-Type': 'text/plain' },
+                  body: (e as Error).message,
+                  durationMs: Math.round(performance.now() - reqStart),
+                }
               }
-              return { status: res.statusCode, headers, body }
+              return {
+                status: res.statusCode,
+                headers,
+                body,
+                durationMs: Math.round(performance.now() - reqStart),
+              }
             },
           }
           if (cb) cb()
@@ -274,24 +496,62 @@ export function runNodeSimulation(
     },
   }
 
+  const normalizeVfs = (p: string) => p.replace(/^\.\//, '')
   const fakeFs = {
     readFileSync(filePath: string) {
-      const clean = filePath.replace(/^\.\//, '')
+      const clean = normalizeVfs(filePath)
       if (Object.prototype.hasOwnProperty.call(vfs, clean)) return vfs[clean]
       throw new Error(`ENOENT: no such file or directory, open '${filePath}'`)
     },
+    readFile(filePath: string, _encOrCb: unknown, maybeCb?: (err: Error | null, data?: string) => void) {
+      const cb = (typeof _encOrCb === 'function' ? _encOrCb : maybeCb) as
+        | ((err: Error | null, data?: string) => void)
+        | undefined
+      try {
+        const data = fakeFs.readFileSync(filePath)
+        cb?.(null, data)
+      } catch (e) {
+        cb?.(e as Error)
+      }
+    },
     writeFileSync(filePath: string, data: string) {
-      const clean = filePath.replace(/^\.\//, '')
+      const clean = normalizeVfs(filePath)
       vfs[clean] = String(data)
       logs.push({ level: 'info', text: `[fs] wrote ${clean} (${vfs[clean].length} bytes)` })
     },
+    writeFile(filePath: string, data: string, cb?: (err: Error | null) => void) {
+      try {
+        fakeFs.writeFileSync(filePath, data)
+        cb?.(null)
+      } catch (e) {
+        cb?.(e as Error)
+      }
+    },
+    appendFileSync(filePath: string, data: string) {
+      const clean = normalizeVfs(filePath)
+      vfs[clean] = (vfs[clean] || '') + String(data)
+      logs.push({ level: 'info', text: `[fs] appended to ${clean} (${String(data).length} bytes)` })
+    },
+    unlinkSync(filePath: string) {
+      const clean = normalizeVfs(filePath)
+      if (!Object.prototype.hasOwnProperty.call(vfs, clean)) {
+        throw new Error(`ENOENT: no such file or directory, unlink '${filePath}'`)
+      }
+      delete vfs[clean]
+      logs.push({ level: 'info', text: `[fs] deleted ${clean}` })
+    },
+    readdirSync() {
+      return Object.keys(vfs)
+    },
     existsSync(filePath: string) {
-      return Object.prototype.hasOwnProperty.call(vfs, filePath.replace(/^\.\//, ''))
+      return Object.prototype.hasOwnProperty.call(vfs, normalizeVfs(filePath))
     },
   }
 
   const fakePath = {
     join: (...parts: string[]) => parts.join('/').replace(/\/+/g, '/'),
+    resolve: (...parts: string[]) =>
+      ('/workspace/' + parts.join('/')).replace(/\/+/g, '/'),
     basename: (p: string) => p.split('/').pop() || p,
     dirname: (p: string) => p.split('/').slice(0, -1).join('/') || '/',
     extname: (p: string) => {
@@ -299,6 +559,14 @@ export function runNodeSimulation(
       return m ? m[0] : ''
     },
   }
+
+  const fakeUrl = {
+    URL,
+    URLSearchParams,
+    parse: (raw: string) => new URL(raw, 'http://localhost'),
+  }
+
+  const fakeEvents = { EventEmitter: MiniEventEmitter }
 
   const loaded: Record<string, { exports: unknown }> = {}
   const fakeConsole = {
@@ -313,11 +581,10 @@ export function runNodeSimulation(
     if (spec === 'http' || spec === 'node:http') return fakeHttp
     if (spec === 'fs' || spec === 'node:fs') return fakeFs
     if (spec === 'path' || spec === 'node:path') return fakePath
-    const candidates = [
-      spec.replace(/^\.\//, ''),
-      spec.replace(/^\.\//, '') + '.js',
-      spec.replace(/^\.\//, '') + '.mjs',
-    ]
+    if (spec === 'url' || spec === 'node:url') return fakeUrl
+    if (spec === 'events' || spec === 'node:events') return fakeEvents
+    const clean = normalizeVfs(spec)
+    const candidates = [clean, clean + '.js', clean + '.mjs']
     const file = candidates.find((c) => Object.prototype.hasOwnProperty.call(vfs, c))
     if (file) {
       if (loaded[file]) return loaded[file].exports
@@ -326,12 +593,12 @@ export function runNodeSimulation(
       execFile(file, vfs[file], mod)
       return mod.exports
     }
-    throw new Error(`Cannot find module '${spec}' in simulator.`)
+    throw new Error(`Cannot find module '${spec}' in browser Node.js Worker.`)
   }
 
   function execFile(fileName: string, source: string, mod: { exports: unknown }) {
-    const transformed = transformSimpleEsm(source)
-    const dir = '/Users/learner/project'
+    const transformed = instrumentLoopGuard(transformSimpleEsm(source), '__tgTick')
+    const dir = '/workspace/project'
     const full = `${dir}/${fileName}`
     const fn = new Function(
       'exports',
@@ -340,9 +607,38 @@ export function runNodeSimulation(
       '__filename',
       '__dirname',
       'console',
+      '__tgTick',
+      'window',
+      'document',
+      'self',
+      'globalThis',
+      'fetch',
+      'XMLHttpRequest',
+      'WebSocket',
+      'importScripts',
+      'indexedDB',
+      'localStorage',
       transformed,
     )
-    fn(mod.exports, fakeRequire, mod, full, dir, fakeConsole)
+    fn(
+      mod.exports,
+      fakeRequire,
+      mod,
+      full,
+      dir,
+      fakeConsole,
+      tick,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    )
   }
 
   try {
@@ -353,8 +649,10 @@ export function runNodeSimulation(
       logs.push({ level: 'info', text: 'Executed cleanly (no console output).' })
     }
   } catch (e) {
-    logs.push({ level: 'error', text: `${(e as Error).name}: ${(e as Error).message}` })
+    const line = extractLine(e)
+    const msg = `${(e as Error).name}: ${(e as Error).message}`
+    logs.push({ level: 'error', text: line ? `Line ${line}: ${msg}` : msg })
   }
 
-  return { logs, server }
+  return { logs, server, durationMs: Math.round(performance.now() - start) }
 }
