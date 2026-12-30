@@ -1,4 +1,4 @@
-import { find as mingoFind } from 'mingo'
+import { find as mingoFind, aggregate as mingoAggregate } from 'mingo'
 
 export type Doc = Record<string, unknown>
 export type MongoDbState = Record<string, Doc[]>
@@ -7,9 +7,10 @@ export interface MongoRunResult {
   logs: { kind: 'cmd' | 'result' | 'info' | 'error'; text: string }[]
   dbName: string
   collections: MongoDbState
+  durationMs: number
 }
 
-/** Exact seed dataset from The Ultimate Web Development Handbook (pp. 261–263). */
+/** Pre-seeded school dataset used across the MongoDB handbook chapters. */
 export function createSeedSchoolDb(): MongoDbState {
   return {
     teachers: [
@@ -138,26 +139,80 @@ function deepEqual(a: unknown, b: unknown): boolean {
   return JSON.stringify(normalizeForMatch(a)) === JSON.stringify(normalizeForMatch(b))
 }
 
+function getPath(obj: Doc, path: string): unknown {
+  return path.split('.').reduce<unknown>((acc, part) => {
+    if (acc && typeof acc === 'object') return (acc as Doc)[part]
+    return undefined
+  }, obj)
+}
+
+function setPath(obj: Doc, path: string, val: unknown) {
+  const parts = path.split('.')
+  let cur: Doc = obj
+  for (let i = 0; i < parts.length - 1; i++) {
+    const p = parts[i]
+    if (!cur[p] || typeof cur[p] !== 'object') cur[p] = {}
+    cur = cur[p] as Doc
+  }
+  cur[parts[parts.length - 1]] = val
+}
+
+function deletePath(obj: Doc, path: string) {
+  const parts = path.split('.')
+  let cur: Doc = obj
+  for (let i = 0; i < parts.length - 1; i++) {
+    const p = parts[i]
+    if (!cur[p] || typeof cur[p] !== 'object') return
+    cur = cur[p] as Doc
+  }
+  delete cur[parts[parts.length - 1]]
+}
+
 function applyUpdate(doc: Doc, update: Doc) {
   const keys = Object.keys(update)
   const hasOperators = keys.some((k) => k.startsWith('$'))
   if (!hasOperators) {
-    throw new Error('Update document requires atomic operators such as $set, $inc, $unset, $push, $pull, or $addToSet.')
+    throw new Error(
+      'Update document requires atomic operators such as $set, $inc, $unset, $mul, $min, $max, $rename, $push, $pull, or $addToSet.',
+    )
   }
   if (update.$set && typeof update.$set === 'object') {
-    for (const [k, v] of Object.entries(update.$set as Doc)) {
-      setPath(doc, k, structuredClone(v))
-    }
+    for (const [k, v] of Object.entries(update.$set as Doc)) setPath(doc, k, structuredClone(v))
   }
   if (update.$unset && typeof update.$unset === 'object') {
-    for (const k of Object.keys(update.$unset as Doc)) {
-      deletePath(doc, k)
-    }
+    for (const k of Object.keys(update.$unset as Doc)) deletePath(doc, k)
   }
   if (update.$inc && typeof update.$inc === 'object') {
     for (const [k, v] of Object.entries(update.$inc as Doc)) {
       const cur = Number(getPath(doc, k) ?? 0)
       setPath(doc, k, cur + Number(v))
+    }
+  }
+  if (update.$mul && typeof update.$mul === 'object') {
+    for (const [k, v] of Object.entries(update.$mul as Doc)) {
+      const cur = Number(getPath(doc, k) ?? 0)
+      setPath(doc, k, cur * Number(v))
+    }
+  }
+  if (update.$min && typeof update.$min === 'object') {
+    for (const [k, v] of Object.entries(update.$min as Doc)) {
+      const cur = getPath(doc, k)
+      if (cur === undefined || (v as number) < (cur as number)) setPath(doc, k, structuredClone(v))
+    }
+  }
+  if (update.$max && typeof update.$max === 'object') {
+    for (const [k, v] of Object.entries(update.$max as Doc)) {
+      const cur = getPath(doc, k)
+      if (cur === undefined || (v as number) > (cur as number)) setPath(doc, k, structuredClone(v))
+    }
+  }
+  if (update.$rename && typeof update.$rename === 'object') {
+    for (const [from, to] of Object.entries(update.$rename as Record<string, string>)) {
+      const val = getPath(doc, from)
+      if (val !== undefined) {
+        deletePath(doc, from)
+        setPath(doc, to, val)
+      }
     }
   }
   if (update.$push && typeof update.$push === 'object') {
@@ -190,38 +245,16 @@ function applyUpdate(doc: Doc, update: Doc) {
   }
 }
 
-function getPath(obj: Doc, path: string): unknown {
-  return path.split('.').reduce<unknown>((acc, part) => {
-    if (acc && typeof acc === 'object') return (acc as Doc)[part]
-    return undefined
-  }, obj)
+interface StatementEntry {
+  text: string
+  line: number
 }
 
-function setPath(obj: Doc, path: string, val: unknown) {
-  const parts = path.split('.')
-  let cur: Doc = obj
-  for (let i = 0; i < parts.length - 1; i++) {
-    const p = parts[i]
-    if (!cur[p] || typeof cur[p] !== 'object') cur[p] = {}
-    cur = cur[p] as Doc
-  }
-  cur[parts[parts.length - 1]] = val
-}
-
-function deletePath(obj: Doc, path: string) {
-  const parts = path.split('.')
-  let cur: Doc = obj
-  for (let i = 0; i < parts.length - 1; i++) {
-    const p = parts[i]
-    if (!cur[p] || typeof cur[p] !== 'object') return
-    cur = cur[p] as Doc
-  }
-  delete cur[parts[parts.length - 1]]
-}
-
-function splitStatements(script: string): string[] {
-  const stmts: string[] = []
+function splitStatements(script: string): StatementEntry[] {
+  const stmts: StatementEntry[] = []
   let cur = ''
+  let startLine = 1
+  let line = 1
   let paren = 0
   let brace = 0
   let bracket = 0
@@ -229,9 +262,18 @@ function splitStatements(script: string): string[] {
   let inLineComment = false
   let inBlockComment = false
 
+  const flush = () => {
+    const trimmed = cur.trim()
+    if (trimmed) stmts.push({ text: trimmed, line: startLine })
+    cur = ''
+  }
+
   for (let i = 0; i < script.length; i++) {
     const ch = script[i]
     const next = script[i + 1]
+    if (!cur.trim()) startLine = line
+
+    if (ch === '\n') line++
 
     if (inLineComment) {
       if (ch === '\n') {
@@ -250,6 +292,7 @@ function splitStatements(script: string): string[] {
     if (quote) {
       cur += ch
       if (ch === '\\' && next !== undefined) {
+        if (next === '\n') line++
         cur += next
         i++
       } else if (ch === quote) {
@@ -282,24 +325,23 @@ function splitStatements(script: string): string[] {
 
     if (paren === 0 && brace === 0 && bracket === 0) {
       if (ch === ';') {
-        if (cur.trim()) stmts.push(cur.trim())
-        cur = ''
+        flush()
         continue
       }
       if (ch === '\n') {
         const trimmed = cur.trim()
         const rest = script.slice(i + 1).trimStart()
-        const continuesChain = rest.startsWith('.') || rest.startsWith(')') || rest.startsWith('}') || rest.startsWith(']')
+        const continuesChain =
+          rest.startsWith('.') || rest.startsWith(')') || rest.startsWith('}') || rest.startsWith(']')
         if (trimmed && !continuesChain && !/[=(,]$/.test(trimmed)) {
-          stmts.push(trimmed)
-          cur = ''
+          flush()
           continue
         }
       }
     }
     cur += ch
   }
-  if (cur.trim()) stmts.push(cur.trim())
+  flush()
   return stmts
 }
 
@@ -340,6 +382,9 @@ class MongoCursor {
     this.limitCount = Math.max(0, Number(n) || 0)
     return this
   }
+  count(): number {
+    return this.toArray().length
+  }
   toArray(): Doc[] {
     let cursor = mingoFind(
       this.docs.map((d) => normalizeForMatch(d) as Doc),
@@ -354,7 +399,12 @@ class MongoCursor {
   }
 }
 
-export function runMongoScript(script: string, prevState?: MongoDbState, prevDb = 'school'): MongoRunResult {
+export function runMongoScript(
+  script: string,
+  prevState?: MongoDbState,
+  prevDb = 'school',
+): MongoRunResult {
+  const start = performance.now()
   const collections: MongoDbState = prevState ? structuredClone(prevState) : createSeedSchoolDb()
   let dbName = prevDb
   const logs: MongoRunResult['logs'] = []
@@ -429,6 +479,18 @@ export function runMongoScript(script: string, prevState?: MongoDbState, prevDb 
       countDocuments(filter: Doc = {}) {
         return matchIndices(collections[name], filter).size
       },
+      aggregate(pipeline: Doc[] = []) {
+        if (!Array.isArray(pipeline)) throw new Error('aggregate expects an array pipeline.')
+        const normDocs = collections[name].map((d) => normalizeForMatch(d) as Doc)
+        const normPipe = pipeline.map((stage) => normalizeForMatch(stage) as Doc)
+        const res = mingoAggregate(normDocs, normPipe, { scriptEnabled: false })
+        return res.map((d) => restoreDoc(d) as Doc)
+      },
+      drop() {
+        const existed = Object.prototype.hasOwnProperty.call(collections, name)
+        delete collections[name]
+        return existed
+      },
     }
   }
 
@@ -438,6 +500,12 @@ export function runMongoScript(script: string, prevState?: MongoDbState, prevDb 
       get(_t, prop) {
         if (prop === 'getCollectionNames') return () => Object.keys(collections)
         if (prop === 'getName') return () => dbName
+        if (prop === 'createCollection') {
+          return (name: string) => {
+            if (!collections[name]) collections[name] = []
+            return { ok: 1 }
+          }
+        }
         if (typeof prop === 'string') return getCollection(prop)
         return undefined
       },
@@ -447,22 +515,67 @@ export function runMongoScript(script: string, prevState?: MongoDbState, prevDb 
   const stmts = splitStatements(script)
   if (!stmts.length) {
     logs.push({ kind: 'info', text: 'Write a mongosh command like db.students.find({}) and click Run.' })
-    return { logs, dbName, collections }
+    return { logs, dbName, collections, durationMs: Math.round(performance.now() - start) }
   }
 
-  for (const stmt of stmts) {
-    logs.push({ kind: 'cmd', text: `${dbName}> ${stmt.replace(/\s+/g, ' ').slice(0, 120)}${stmt.length > 120 ? '…' : ''}` })
+  for (const { text: stmt, line } of stmts) {
+    logs.push({
+      kind: 'cmd',
+      text: `${dbName}> ${stmt.replace(/\s+/g, ' ').slice(0, 120)}${stmt.length > 120 ? '…' : ''}`,
+    })
     const useMatch = stmt.match(/^use\s+([A-Za-z0-9_-]+)$/)
     if (useMatch) {
       dbName = useMatch[1]
       logs.push({ kind: 'info', text: `switched to db ${dbName}` })
       continue
     }
+    if (/^show\s+dbs$/i.test(stmt)) {
+      logs.push({ kind: 'result', text: `${dbName}\nadmin\nconfig\nlocal` })
+      continue
+    }
+    if (/^show\s+collections$/i.test(stmt)) {
+      logs.push({ kind: 'result', text: Object.keys(collections).join('\n') || '(no collections)' })
+      continue
+    }
     try {
-      const fn = new Function('db', 'ObjectId', 'console', `"use strict"; return (${stmt});`)
-      const out = fn(db, makeObjectId, {
-        log: (...args: unknown[]) => logs.push({ kind: 'info', text: args.map((a) => (typeof a === 'string' ? a : formatMongo(a))).join(' ') }),
-      })
+      // Shadow sensitive host/worker globals while running query expressions inside the Worker
+      const fn = new Function(
+        'db',
+        'ObjectId',
+        'console',
+        'window',
+        'document',
+        'self',
+        'globalThis',
+        'fetch',
+        'XMLHttpRequest',
+        'WebSocket',
+        'importScripts',
+        'indexedDB',
+        'localStorage',
+        `"use strict"; return (${stmt});`,
+      )
+      const out = fn(
+        db,
+        makeObjectId,
+        {
+          log: (...args: unknown[]) =>
+            logs.push({
+              kind: 'info',
+              text: args.map((a) => (typeof a === 'string' ? a : formatMongo(a))).join(' '),
+            }),
+        },
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      )
       if (out instanceof MongoCursor) {
         const docs = out.toArray()
         logs.push({
@@ -473,9 +586,9 @@ export function runMongoScript(script: string, prevState?: MongoDbState, prevDb 
         logs.push({ kind: 'result', text: typeof out === 'string' ? out : formatMongo(out) })
       }
     } catch (e) {
-      logs.push({ kind: 'error', text: (e as Error).message })
+      logs.push({ kind: 'error', text: `Line ${line}: ${(e as Error).message}` })
     }
   }
 
-  return { logs, dbName, collections }
+  return { logs, dbName, collections, durationMs: Math.round(performance.now() - start) }
 }
