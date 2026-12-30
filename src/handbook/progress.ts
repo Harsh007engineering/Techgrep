@@ -5,7 +5,9 @@ const KEY = 'techgrep:handbook:v1'
 export type HandbookProgress = {
   completed: Record<string, boolean>
   bookmarks: Record<string, boolean>
+  quizAnswers: Record<string, Record<number, number>>
   last?: string
+  lastTrack?: string
 }
 
 const listeners = new Set<() => void>()
@@ -21,13 +23,16 @@ function load(): HandbookProgress {
         cache = {
           completed: parsed.completed && typeof parsed.completed === 'object' ? parsed.completed : {},
           bookmarks: parsed.bookmarks && typeof parsed.bookmarks === 'object' ? parsed.bookmarks : {},
+          quizAnswers:
+            parsed.quizAnswers && typeof parsed.quizAnswers === 'object' ? parsed.quizAnswers : {},
           last: typeof parsed.last === 'string' ? parsed.last : undefined,
+          lastTrack: typeof parsed.lastTrack === 'string' ? parsed.lastTrack : undefined,
         }
         return cache
       }
     }
   } catch {}
-  cache = { completed: {}, bookmarks: {} }
+  cache = { completed: {}, bookmarks: {}, quizAnswers: {} }
   return cache
 }
 
@@ -52,6 +57,7 @@ export function useHandbookProgress() {
     progress,
     isCompleted: (slug: string) => !!progress.completed[slug],
     isBookmarked: (slug: string) => !!progress.bookmarks[slug],
+    getQuizAnswers: (slug: string) => progress.quizAnswers[slug] || {},
     completedCount: Object.values(progress.completed).filter(Boolean).length,
     bookmarkedCount: Object.values(progress.bookmarks).filter(Boolean).length,
     toggleCompleted(slug: string) {
@@ -68,10 +74,29 @@ export function useHandbookProgress() {
         bookmarks: { ...cur.bookmarks, [slug]: !cur.bookmarks[slug] },
       })
     },
-    markVisited(slug: string) {
+    answerQuiz(slug: string, questionIndex: number, optionIndex: number) {
       const cur = load()
-      if (cur.last === slug) return
-      save({ ...cur, last: slug })
+      const existing = cur.quizAnswers[slug] || {}
+      if (existing[questionIndex] !== undefined) return
+      save({
+        ...cur,
+        quizAnswers: {
+          ...cur.quizAnswers,
+          [slug]: { ...existing, [questionIndex]: optionIndex },
+        },
+      })
+    },
+    resetQuiz(slug: string) {
+      const cur = load()
+      if (!cur.quizAnswers[slug]) return
+      const next = { ...cur.quizAnswers }
+      delete next[slug]
+      save({ ...cur, quizAnswers: next })
+    },
+    markVisited(slug: string, trackSlug = 'full-stack-web-dev') {
+      const cur = load()
+      if (cur.last === slug && cur.lastTrack === trackSlug) return
+      save({ ...cur, last: slug, lastTrack: trackSlug })
     },
   }
 }
