@@ -50,7 +50,7 @@ test('Roadmap lists all 6 phases and 90 days and filters live by topic', async (
   const count = await page.locator('.day-row').count()
   expect(count).toBeGreaterThanOrEqual(1)
   expect(count).toBeLessThan(90)
-  await expect(page.locator('.day-row').first()).toContainText('28')
+  await expect(page.locator('.day-row', { hasText: '32' })).toBeVisible()
 
   await filter.fill('nonexistent-xyz-topic')
   await expect(page.locator('.day-row')).toHaveCount(0)

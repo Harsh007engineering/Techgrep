@@ -40,15 +40,15 @@ Every lesson puts **learning before practice**, following the 6-phase, 90-day se
 
 **Full-Stack Web Development** is the live track. AI Engineering, Java & OOPS, and Python remain planned tracks with topic previews.
 
-| Days                                | Skills                                                            | Capstone / milestone focus                           |
-| ----------------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------- |
-| [01–15](docs/COURSE.md#phase-1)     | Semantic HTML, accessible forms, CSS, Tailwind v4, Git and GitHub | Responsive pricing page, native dialog & PR workflow |
-| [16–32](docs/COURSE.md#phase-2)     | JavaScript, the DOM, promises, fetch, timers and storage          | Race-free live search & safe saves                   |
-| [33–51](docs/COURSE.md#phase-3)     | React 19, hooks, routing, actions, optimistic UI and Suspense     | Reliable analytics dashboard                         |
-| [52–68](docs/COURSE.md#phase-4)     | Node.js streams, Express 5, Zod, MongoDB and Mongoose             | Inventory & Orders API                               |
-| [69–76](docs/COURSE.md#phase-5)     | Auth, RBAC, CORS, rate limiting, WebSockets, CI and SSE           | Authenticated event stream                           |
-| [77–83](docs/COURSE.md#pulseboard)  | Workspaces, roles, cursors, optimistic Kanban and Docker Compose  | PulseBoard, a collaborative sprint tracker           |
-| [84–90](docs/COURSE.md#beaconwatch) | Health checks, uptime, p95 latency, alerts and status pages       | BeaconWatch, a monitoring and status platform        |
+| Days                                | Skills                                                                | Project / milestone focus                               |
+| ----------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------- |
+| [01–16](docs/COURSE.md#phase-1)     | How the web works, HTML5, CSS, Flexbox, Grid, Tailwind v4 & Git       | Responsive landing page, accessible modal & PR workflow |
+| [17–34](docs/COURSE.md#phase-2)     | JS fundamentals, DOM, storage, async/await, `fetch` & TypeScript intro | Race-free live search & saved bookmarks app             |
+| [35–52](docs/COURSE.md#phase-3)     | npm, Vite, React 19, state, hooks, Router, actions & accessibility    | Interactive analytics dashboard                         |
+| [53–68](docs/COURSE.md#phase-4)     | Node.js, REST, Express 5, Zod, MongoDB, Mongoose, full-stack & SQL    | Inventory & Orders API                                  |
+| [69–76](docs/COURSE.md#phase-5)     | Auth, JWTs, RBAC, OWASP, CORS, testing, real-time, Docker & deploy    | Production deployment & CI workflow                     |
+| [77–83](docs/COURSE.md#pulseboard)  | Workspaces, roles, cursors, optimistic Kanban and Docker Compose      | PulseBoard, a collaborative sprint tracker              |
+| [84–90](docs/COURSE.md#beaconwatch) | Health checks, uptime, p95 latency, alerts and status pages           | BeaconWatch, a monitoring and status platform           |
 
 [Browse all 90 daily tutorials →](docs/COURSE.md)
 

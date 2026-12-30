@@ -166,7 +166,7 @@ for (let i = 0; i < lessons.length; i++) {
     tasks: l.tasks,
     questions: l.questions,
   })
-  assert(words >= 450, tag + ' tutorial is too brief (' + words + ' words, expected >= 450)')
+  assert(words >= 950, tag + ' tutorial is too brief (' + words + ' words, expected >= 950)')
   stats.push({ day: l.day, title: l.title, words, sections: l.sections.length, questions: l.questions.length })
 }
 

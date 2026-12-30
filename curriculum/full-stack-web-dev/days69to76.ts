@@ -3,2559 +3,2755 @@ import type { Lesson } from '../../src/types'
 export const days69to76: Lesson[] = [
   {
     day: 69,
-    title: 'Secure password hashing with bcrypt & salts',
+    title: 'Password Hashing, Salts & Authentication Basics',
     kind: 'Foundation',
-    topics: ['Password hashing', 'Salts & work factor', 'bcryptjs async API', 'UTF-8 byte limits'],
-    minutes: 25,
+    topics: [
+      'Plaintext vs fast vs slow password hashes',
+      'Hashing vs encryption',
+      'Random per-password salts and cost factors',
+      'bcryptjs async API and 72-byte UTF-8 limit',
+      'Argon2id and generic login errors',
+    ],
+    minutes: 30,
     overview:
-      "When a database leaks, password storage decides whether an incident stays contained or compromises every user account across the web. In this foundation lesson, you will learn why plaintext and fast hashes fail, how salted slow hashing works under the hood, and how to replace a legacy password adapter using async bcrypt with a strict 72 UTF-8 byte boundary.",
+      'Every time someone signs up for your app, they trust you with a secret they may accidentally reuse elsewhere. If your database leaks tomorrow, how you stored that password decides whether attackers get nothing useful or every account in seconds. In this lesson you will learn why password hashing must be slow and salted, build a safe signup and login flow with `bcryptjs`, and see why production teams reach for Argon2id on new systems.',
     objectives: [
-      'Explain the difference between plaintext, encryption, fast hashes, and slow password hashes.',
-      'Describe how random per-password salts and bcrypt cost factors slow down offline attacks.',
-      'Use async bcrypt.hash and bcrypt.compare safely without blocking the Node.js event loop.',
-      'Enforce bcrypt\'s 72 UTF-8 byte limit using Buffer.byteLength on both enrollment and login.',
+      'Distinguish one-way password hashing from two-way encryption and explain why fast hashes like SHA-256 fail for passwords.',
+      'Explain how per-password random salts and work factors defeat rainbow tables and brute-force guessing.',
+      'Implement asynchronous signup and login handlers with `bcryptjs` while guarding against bcrypt\'s 72-byte UTF-8 truncation limit.',
+      'Return consistent generic login error messages and equalize failed-login timing to prevent user enumeration.',
     ],
     prerequisites:
-      'Basic familiarity with JavaScript async/await, Node.js modules, and HTTP POST requests from earlier phases.',
+      'Comfort with Express 5 routes, async/await, Zod request validation, and database queries from Phase 4.',
     sections: [
       {
-        heading: 'Why plaintext and fast hashes fail',
+        heading: 'Hashing vs Encryption (and Why Fast Hashes Break)',
         body: [
-          "Storing a user's password as plaintext means anyone who reads a backup, log file, or SQL dump immediately owns every account. Because people reuse passwords across websites, a single leak turns into credential stuffing attacks elsewhere.",
-          "Encryption does not solve this either. Encryption is two-way: given the secret key, anyone can decrypt the ciphertext back to the original password. Your login server never needs to know what a user's password is—it only needs to verify whether a candidate matches what was registered.",
-          "A fast cryptographic hash like SHA-256 is one-way, yet still dangerous for passwords. Modern GPUs compute billions of SHA-256 hashes per second. Worse, if two users pick the same password without a salt, both rows store the exact same hash, letting attackers crack common words once via precomputed rainbow tables.",
+          'Beginners often mix up encryption and hashing because both turn readable text into gibberish. Encryption is a two-way lockbox: you scramble data with a key so you can later decrypt it back to the original text (useful for private API keys or stored billing tokens). Hashing is a one-way blender: you turn input of any length into a fixed-length fingerprint, and there is no decrypt function to turn the fingerprint back into the original password.',
+          'Your server never needs to know a user\'s actual password after signup. When they return to log in, you hash the password they just typed and check whether the new fingerprint matches the stored fingerprint. That means even a database dump should not hand attackers plaintext passwords.',
+          'Here is the trap: general-purpose hashes like MD5, SHA-1, and SHA-256 were engineered to be blazingly fast so systems can checksum gigabytes of files in milliseconds. On modern consumer GPUs, an attacker can test billions of SHA-256 guesses per second against a leaked database. Password hashing flips that goal upside down—you want a slow, memory-friendly or CPU-heavy algorithm so a normal user barely notices 200 milliseconds on login, while an attacker cracking millions of guesses slows to a crawl.',
         ],
         table: {
           columns: ['Approach', 'Reversible?', 'Speed', 'Safe for passwords?'],
           rows: [
-            ['Plaintext string', 'Yes (already visible)', 'Instant', 'Never'],
-            ['Encryption (AES)', 'Yes (with key)', 'Very fast', 'No—key leak exposes all'],
-            ['Fast hash (SHA-256)', 'No', 'Billions/sec on GPU', 'No—too cheap to brute-force'],
-            ['Slow salted hash (bcrypt)', 'No', 'Tuned milliseconds', 'Legacy-safe; prefer Argon2id for new apps'],
+            ['Plaintext', 'Already readable', 'Instant', 'No — instant total breach'],
+            ['Encryption (AES-GCM)', 'Yes (with key)', 'Very fast', 'No — stolen key exposes everyone'],
+            ['Fast hash (MD5 / SHA-256)', 'No', 'Billions/sec on GPU', 'No — trivial brute force'],
+            ['Password hash (bcrypt / Argon2id)', 'No', 'Deliberately slow', 'Yes — built to resist cracking'],
           ],
         },
-      },
-      {
-        heading: 'Salts, cost factors, and what bcrypt stores',
-        body: [
-          "A salt is a fresh, random string generated for every single password before hashing. Even if two fictional users both pick 'demo-value-123', independent random salts guarantee their stored hashes look completely different. That defeats rainbow tables and hides which accounts share a password.",
-          "A work factor (also called cost or rounds) makes the algorithm intentionally slow. In bcrypt, cost 10 runs 2^10 (1,024) key-expansion iterations, and cost 11 doubles that time. You tune the cost on real production hardware so legitimate logins take roughly 100–300 ms while offline cracking becomes prohibitively expensive.",
-          "You do not need a separate database column for the salt. bcrypt packs the algorithm version, cost factor, 22-character base64-encoded salt, and 31-character hash into one self-contained string. For greenfield production systems, evaluate Argon2id because it is also memory-hard against GPU and ASIC attacks.",
-        ],
         code: {
-          label: 'Anatomy of a bcrypt hash string (fictional sample)',
-          language: 'text',
-          source: `$2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy
-|  |  |                      |
-|  |  +-- 22-char random salt (128 bits)
-|  +----- cost factor 10 (2^10 = 1,024 iterations)
-+-------- algorithm version ($2a / $2b)`,
-          explanation:
-            'When you call bcrypt.compare(candidate, storedHash), the library extracts the version, cost, and salt from storedHash, recomputes the hash of candidate with those exact settings, and compares the result using constant-time equality.',
-        },
-      },
-      {
-        heading: 'Using async bcryptjs safely in Node.js',
-        body: [
-          "Because password hashing is intentionally slow, synchronous calls like hashSync freeze the single-threaded Node.js event loop and stall every other user's HTTP request. Always prefer the async API with await so hashing does not block unrelated I/O.",
-          "Passing a number like 10 as the second argument to bcrypt.hash(password, 10) instructs the library to generate a cryptographically random salt automatically. Returning only { id, hash } ensures plaintext never leaks into database records, caches, or logs.",
-          "Never use personal passwords in local demos or commit real credentials to code. Use obviously fictional test strings, and remember that hashing is just one layer alongside rate limits (Day 73), password reset policies, and multi-factor authentication.",
-        ],
-        code: {
-          label: 'Async hashing and verification with bcryptjs',
+          label: 'why-sha256-fails.js',
           language: 'js',
-          source: `import bcrypt from 'bcryptjs'
-
-const COST = 10
-const sample = 'sample-only-A7'
-
-const hashA = await bcrypt.hash(sample, COST)
-const hashB = await bcrypt.hash(sample, COST)
-
-console.log('same hash?', hashA === hashB)
-console.log('rounds:', bcrypt.getRounds(hashA))
-console.log('match:', await bcrypt.compare(sample, hashA))
-console.log('wrong:', await bcrypt.compare('unrelated-example', hashA))`,
+          source: [
+            'import crypto from \'node:crypto\'',
+            '',
+            '// Classroom demo ONLY — never hash human passwords with SHA-256!',
+            'const digest1 = crypto.createHash(\'sha256\').update(\'paper-harbor-91\').digest(\'hex\')',
+            'const digest2 = crypto.createHash(\'sha256\').update(\'paper-harbor-91\').digest(\'hex\')',
+            '',
+            'console.log(digest1 === digest2) // true — identical input always yields identical output',
+            'console.log(digest1.slice(0, 24) + \'...\')',
+          ].join('\n'),
           explanation:
-            'Each call to bcrypt.hash picks a fresh random salt, so hashA and hashB differ even though the input string is identical. Verification still returns true for the matching candidate and false otherwise.',
-          output: `same hash? false
-rounds: 10
-match: true
-wrong: false`,
+            'Without a salt, two users who pick the same password get the exact same SHA-256 output, and one GPU can churn through common password dictionaries in seconds.',
+          output: ['true', '8e42f10ab92c5d0194b7ef31...'].join('\n'),
         },
       },
       {
-        heading: 'Watch out for bcrypt\'s 72 UTF-8 byte limit',
+        heading: 'Random Per-Password Salts and Work Factors',
         body: [
-          "Classic bcrypt silently truncates inputs after 72 bytes. If a user submits a 90-byte passphrase, bcrypt ignores everything past byte 72, meaning two different long passphrases with the same prefix unexpectedly pass comparison.",
-          "Even trickier: JavaScript's string.length counts UTF-16 code units, not UTF-8 bytes. An ASCII character like 'a' takes 1 UTF-8 byte, whereas an accented character like 'é' takes 2 bytes, and an emoji can take 4 bytes. Calling 'é'.repeat(37) reports .length === 37, yet encodes to 74 UTF-8 bytes—already over the limit.",
-          "Use Node's Buffer.byteLength(value, 'utf8') on both enrollment and login verification. Reject oversized enrollments explicitly with a RangeError so users know to shorten or change the password, and return false for oversized login candidates without leaking internal details.",
+          'A salt is a fresh, random string generated uniquely for every single password before hashing. Even if Maya and Leo both pick `paper-harbor-91!`, their stored hashes look completely different because Maya\'s salt and Leo\'s salt differ. That immediately destroys precomputed lookup tables ("rainbow tables") and hides whether two accounts share a password.',
+          'You do not need to keep salts secret or store them in a separate table. Modern password hash libraries embed the algorithm version, cost factor, salt, and final digest into one self-describing string that sits right in your `passwordHash` column. Notice how a bcrypt hash starts with `$2b$10$...`: `$2b$` is the format version, `10` is the cost factor, the next 22 characters hold the random salt, and the remaining 31 characters hold the hash.',
+          'The cost factor (or work factor) tells bcrypt how many exponential rounds to run—increasing the cost from `10` to `11` doubles the work. In a classroom laptop demo, cost `10` runs quickly so tests stay snappy. In production, benchmark on your actual server hardware and pick a cost (often `11` or `12` for bcrypt) that takes roughly 200 to 500 milliseconds per check.',
         ],
         points: [
-          'Always measure Buffer.byteLength(input, \'utf8\') > 72 rather than input.length > 72.',
-          'Reject oversized passwords on enrollment with RangeError so nothing is silently truncated.',
-          'Return false (never throw an unhandled error) when an oversized candidate arrives at login.',
-          'Plan periodic cost upgrades by checking bcrypt.getRounds(record.hash) after a valid login and rehashing when rounds < targetCost.',
+          'Generate a new random salt for every password and every password reset—never reuse one global app-wide salt.',
+          'Never invent your own salting scheme or double-hash blindly; let `bcryptjs` or `argon2` encode the salt and parameters.',
+          'Because the cost is embedded inside each stored hash, you can raise the cost factor later without breaking existing logins.',
         ],
+        code: {
+          label: 'inspect-bcrypt-hash.js',
+          language: 'js',
+          source: [
+            'import bcrypt from \'bcryptjs\'',
+            '',
+            'const demoPassword = \'paper-harbor-9142!\'',
+            'const hashA = await bcrypt.hash(demoPassword, 10)',
+            'const hashB = await bcrypt.hash(demoPassword, 10)',
+            '',
+            'console.log(\'Same password, same hash?\', hashA === hashB)',
+            'console.log(\'Hash A:\', hashA)',
+            'console.log(\'Matches?\', await bcrypt.compare(demoPassword, hashA))',
+          ].join('\n'),
+          explanation:
+            'Always `await` the async versions of `bcrypt.hash` and `bcrypt.compare`. Synchronous `hashSync` blocks Node\'s event loop and freezes every other user\'s request while the CPU churns.',
+          output: [
+            'Same password, same hash? false',
+            'Hash A: $2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy',
+            'Matches? true',
+          ].join('\n'),
+        },
+      },
+      {
+        heading: 'bcrypt\'s 72 UTF-8 Byte Limit and Recommending Argon2id',
+        body: [
+          'Bcrypt carries a subtle quirk left over from 1999: it silently ignores everything after the first 72 bytes of input. That sounds harmless until a user enters a long passphrase or uses emojis and accented letters. In JavaScript, `str.length` counts UTF-16 code units, not UTF-8 bytes—a single lock emoji takes `2` in `.length` yet `4` bytes in UTF-8. Measuring with `Buffer.byteLength(password, \'utf8\')` prevents surprising truncation where two different long passwords unexpectedly verify as identical.',
+          'For this course we use `bcryptjs` because it is pure JavaScript and installs without native C++ build tools on every student\'s laptop. That is a classroom simplification. Note the difference: `bcryptjs` runs slightly slower on JavaScript than native C bindings, and bcrypt itself cannot resist huge GPU farms as effectively as memory-hard algorithms.',
+          'For brand-new production applications, OWASP recommends **Argon2id** (via the `argon2` package) as the first choice. Argon2id requires configurable memory (for example, 19 MiB to 64 MiB per hash) in addition to CPU time, which makes cracking on parallel GPUs dramatically more expensive—and Argon2id has no 72-byte input ceiling.',
+        ],
+        code: {
+          label: 'byte-length-guard.js',
+          language: 'js',
+          source: [
+            'const emojiPassphrase = \'🔒\'.repeat(19)',
+            '',
+            'console.log(\'UTF-16 .length:\', emojiPassphrase.length) // 38',
+            'console.log(\'UTF-8 bytes:\', Buffer.byteLength(emojiPassphrase, \'utf8\')) // 76',
+            '',
+            'export function isWithinBcryptLimit(password) {',
+            '  // Enforce strictly <= 72 UTF-8 bytes so bcrypt never silently truncates',
+            '  return typeof password === \'string\' && Buffer.byteLength(password, \'utf8\') <= 72',
+            '}',
+          ].join('\n'),
+          explanation:
+            'Always reject passwords exceeding 72 UTF-8 bytes at signup and login when using bcrypt, or switch to Argon2id so long passphrases work seamlessly with no silent cutoff.',
+          output: ['UTF-16 .length: 38', 'UTF-8 bytes: 76'].join('\n'),
+        },
+      },
+      {
+        heading: 'Safe Signup, Login, and Preventing User Enumeration',
+        body: [
+          'A complete signup handler validates the request body with Zod, normalizes the email (`trim().toLowerCase()`), checks the 72-byte UTF-8 ceiling, hashes the password asynchronously, saves only safe profile fields plus `passwordHash`, and returns `201 Created` without ever echoing `passwordHash` back to the client. Duplicate emails should be backed by a unique database index so two simultaneous signups cannot race past your existence check.',
+          'Login deserves equal care around error messages. If your route returns `"No account with that email"` when an email is missing and `"Wrong password"` when it exists, attackers can feed your login endpoint a list of leaked emails to discover who uses your app—a vulnerability called user enumeration. Instead, always return the exact same status (`401 Unauthorized`) and the exact same message: `"Invalid email or password"`.',
+          'Watch out for timing differences too: if a missing email returns in 2 milliseconds while a real email runs bcrypt for 150 milliseconds, an attacker can measure response time to guess valid accounts. Running `bcrypt.compare` against a precomputed dummy hash when no user is found keeps both branches taking roughly the same time.',
+        ],
+        code: {
+          label: 'auth-helpers.js',
+          language: 'js',
+          source: [
+            'import bcrypt from \'bcryptjs\'',
+            '',
+            '// Precomputed once at startup so missing-email checks take comparable time',
+            'const DUMMY_HASH = await bcrypt.hash(\'dummy-never-matches-placeholder\', 10)',
+            '',
+            'export async function verifyCredentials(usersByEmail, email, password) {',
+            '  const normalized = email.trim().toLowerCase()',
+            '  const user = usersByEmail.get(normalized)',
+            '  const hashToCheck = user ? user.passwordHash : DUMMY_HASH',
+            '  const isMatch = await bcrypt.compare(password, hashToCheck)',
+            '',
+            '  if (!user || !isMatch) {',
+            '    return null',
+            '  }',
+            '  return { id: user.id, email: user.email, name: user.name }',
+            '}',
+          ].join('\n'),
+          explanation:
+            'The `usersByEmail` `Map` stands in for MongoDB or PostgreSQL so you can run this standalone; in production you would query your indexed `users` collection or table and project away `passwordHash`.',
+        },
       },
     ],
     workedExample: {
-      title: 'Repair a legacy password storage adapter',
+      title: 'Express 5 Signup & Login Routes with Zod and bcryptjs',
       scenario:
-        "A legacy adapter stores { id, password } in memory and compares strings with ===. Replace both functions using async bcryptjs with cost 10 and strict 72 UTF-8 byte validation on fictional test strings only.",
+        'You are building the initial auth router for a fictional task tracker using fictional accounts like `maya@example.test`. Passwords must be at least 12 characters, stay within 72 UTF-8 bytes, never block the event loop, and never leak whether an email exists during login.',
       steps: [
         {
-          label: 'Inspect the vulnerable starter',
+          label: 'Validate input with Zod and check UTF-8 byte length',
           detail:
-            'Both enroll and matches expose or compare raw plaintext. Neither generates a salt nor checks byte length.',
-          code: `export async function enroll(id, password) {
-  return { id, password }
-}
-export async function matches(record, candidate) {
-  return record.password === candidate
-}`,
+            'Enforce a string email, a minimum length of 12 characters, and a custom `.refine()` using `Buffer.byteLength` so emojis or multi-byte characters cannot bypass the 72-byte ceiling.',
+          code: [
+            'const passwordSchema = z',
+            '  .string()',
+            '  .min(12, \'Use at least 12 characters\')',
+            '  .refine((val) => Buffer.byteLength(val, \'utf8\') <= 72, \'Password must be at most 72 bytes\')',
+          ].join('\n'),
           language: 'js',
         },
         {
-          label: 'Guard enrollment with Buffer.byteLength',
+          label: 'Hash asynchronously on signup and strip secrets',
           detail:
-            'Import Buffer from node:buffer and throw a RangeError when the UTF-8 encoding exceeds 72 bytes, catching multibyte characters like accented letters.',
-          code: `if (Buffer.byteLength(password, 'utf8') > 72) {
-  throw new RangeError('Password exceeds legacy byte limit')
-}`,
-          language: 'js',
+            'Normalize the email, reject duplicates with `409 Conflict`, hash with `await bcrypt.hash(password, SALT_ROUNDS)`, and return only public fields (`id`, `email`, `name`).',
         },
         {
-          label: 'Hash asynchronously and drop plaintext',
+          label: 'Return uniform 401 errors on login',
           detail:
-            'Generate a salted cost-10 verifier and return only { id, hash } so downstream storage never receives the original password.',
-          code: `const hash = await bcrypt.hash(password, 10)
-return { id, hash }`,
-          language: 'js',
-        },
-        {
-          label: 'Guard and compare on login',
-          detail:
-            'Return false immediately if the candidate exceeds 72 UTF-8 bytes; otherwise delegate constant-time verification to bcrypt.compare.',
-          code: `if (Buffer.byteLength(candidate, 'utf8') > 72) return false
-return bcrypt.compare(candidate, record.hash)`,
-          language: 'js',
+            'Compare against `DUMMY_HASH` if the user is missing, then return `{ error: \'Invalid email or password\' }` for both unknown emails and wrong passwords.',
         },
       ],
       solution: {
-        label: 'Complete repaired password adapter',
+        label: 'auth-router.js',
         language: 'js',
-        source: `import bcrypt from 'bcryptjs'
-import { Buffer } from 'node:buffer'
-
-export async function enroll(id, password) {
-  if (Buffer.byteLength(password, 'utf8') > 72) {
-    throw new RangeError('Password exceeds legacy byte limit')
-  }
-  const hash = await bcrypt.hash(password, 10)
-  return { id, hash }
-}
-
-export async function matches(record, candidate) {
-  if (Buffer.byteLength(candidate, 'utf8') > 72) return false
-  return bcrypt.compare(candidate, record.hash)
-}`,
+        source: [
+          'import express from \'express\'',
+          'import bcrypt from \'bcryptjs\'',
+          'import crypto from \'node:crypto\'',
+          'import { z } from \'zod\'',
+          '',
+          'const router = express.Router()',
+          'const SALT_ROUNDS = 10 // Classroom speed; benchmark 11–12 or Argon2id in prod',
+          'const DUMMY_HASH = await bcrypt.hash(\'not-a-real-user-password\', SALT_ROUNDS)',
+          '',
+          '// In-memory Map for classroom demo only; replace with MongoDB/Postgres in prod',
+          'const users = new Map()',
+          '',
+          'const passwordSchema = z',
+          '  .string()',
+          '  .min(12, \'Use at least 12 characters\')',
+          '  .refine((p) => Buffer.byteLength(p, \'utf8\') <= 72, \'Password exceeds 72 UTF-8 bytes\')',
+          '',
+          'const signupSchema = z.object({',
+          '  name: z.string().trim().min(1).max(80),',
+          '  email: z.string().trim().toLowerCase().email(),',
+          '  password: passwordSchema,',
+          '})',
+          '',
+          'const loginSchema = z.object({',
+          '  email: z.string().trim().toLowerCase().email(),',
+          '  password: z.string().min(1).refine((p) => Buffer.byteLength(p, \'utf8\') <= 72),',
+          '})',
+          '',
+          'router.post(\'/signup\', async (req, res) => {',
+          '  const parsed = signupSchema.safeParse(req.body)',
+          '  if (!parsed.success) {',
+          '    return res.status(400).json({ error: \'Invalid signup details\' })',
+          '  }',
+          '  const { name, email, password } = parsed.data',
+          '  if (users.has(email)) {',
+          '    return res.status(409).json({ error: \'Unable to create account with that email\' })',
+          '  }',
+          '  const passwordHash = await bcrypt.hash(password, SALT_ROUNDS)',
+          '  const user = { id: crypto.randomUUID(), name, email, passwordHash }',
+          '  users.set(email, user)',
+          '  return res.status(201).json({ id: user.id, name: user.name, email: user.email })',
+          '})',
+          '',
+          'router.post(\'/login\', async (req, res) => {',
+          '  const parsed = loginSchema.safeParse(req.body)',
+          '  if (!parsed.success) {',
+          '    return res.status(401).json({ error: \'Invalid email or password\' })',
+          '  }',
+          '  const { email, password } = parsed.data',
+          '  const user = users.get(email)',
+          '  const ok = await bcrypt.compare(password, user ? user.passwordHash : DUMMY_HASH)',
+          '  if (!user || !ok) {',
+          '    return res.status(401).json({ error: \'Invalid email or password\' })',
+          '  }',
+          '  // Day 70 replaces this placeholder response with a session or JWT + refresh cookie',
+          '  return res.status(200).json({ id: user.id, name: user.name, email: user.email })',
+          '})',
+          '',
+          'export default router',
+        ].join('\n'),
       },
       result:
-        "enroll(7, 'fictional-sample-01') returns { id: 7, hash: '$2b$10$...' } with no password field, repeated calls produce unique hashes, 'é'.repeat(37) (74 bytes) throws RangeError on enroll and returns false on matches, while 'é'.repeat(36) (72 bytes) succeeds.",
+        'Valid signups store only the salted `$2b$10$...` hash and return safe profile fields (`201`). Both unknown emails and wrong passwords run a bcrypt comparison and reply with the identical `401` `{ error: "Invalid email or password" }`.',
     },
     mistakes: [
       {
-        title: 'Using SHA-256 or MD5 for passwords',
-        why: 'General-purpose hashes are engineered to be fast, allowing attackers with GPUs to guess billions of candidates per second.',
-        wrong: `import crypto from 'node:crypto'
-const hash = crypto.createHash('sha256').update(password).digest('hex')`,
-        right: `import bcrypt from 'bcryptjs'
-const hash = await bcrypt.hash(password, 10)`,
+        title: 'Using hashSync / compareSync inside Express routes',
+        why: 'Synchronous bcrypt pins the single JavaScript thread for 100–300ms per request, stalling every other visitor on the server.',
         language: 'js',
-        fix: 'Use a slow, salted password-hashing function (bcrypt for legacy compatibility, or Argon2id for new systems).',
+        wrong: 'const hash = bcrypt.hashSync(password, 12)',
+        right: 'const hash = await bcrypt.hash(password, 12)',
+        fix: 'Always use the async promise API (`await bcrypt.hash` and `await bcrypt.compare`) so Node delegates CPU work off the main thread.',
       },
       {
         title: 'Checking password.length instead of UTF-8 byte length',
-        why: "Non-ASCII text takes 2–4 bytes per character in UTF-8, so 'é'.repeat(37).length is 37 while its byte length is 74.",
-        wrong: `if (password.length > 72) {
-  throw new RangeError('Too long')
-}`,
-        right: `if (Buffer.byteLength(password, 'utf8') > 72) {
-  throw new RangeError('Password exceeds legacy byte limit')
-}`,
+        why: 'JavaScript counts UTF-16 code units, so 20 emojis look short (`length` 40) yet span 80 UTF-8 bytes—bcrypt silently drops the last 8 bytes.',
         language: 'js',
-        fix: "Always measure UTF-8 bytes with Buffer.byteLength(value, 'utf8') before passing input to bcrypt.",
+        wrong: 'if (password.length > 72) throw new Error(\'Too long\')',
+        right: 'if (Buffer.byteLength(password, \'utf8\') > 72) throw new Error(\'Too long\')',
+        fix: 'Check `Buffer.byteLength(password, \'utf8\') <= 72` when using bcrypt, or migrate to Argon2id for new apps.',
       },
       {
-        title: 'Saving or reusing a hardcoded global salt',
-        why: 'A shared salt lets attackers crack every user who chose the same password in one pass and breaks bcrypt\'s uniqueness guarantee.',
-        wrong: `const FIXED_SALT = '$2b$10$0000000000000000000000'
-const hash = await bcrypt.hash(password, FIXED_SALT)`,
-        right: `const hash = await bcrypt.hash(password, 10)`,
+        title: 'Leaking account existence in login error messages',
+        why: 'Returning `"User not found"` vs `"Wrong password"` lets attackers enumerate registered customer emails automatically.',
         language: 'js',
-        fix: 'Pass the numeric cost factor directly so bcrypt generates a fresh random salt per password.',
+        wrong: 'if (!user) return res.status(404).json({ error: \'Email not registered\' })',
+        right: 'if (!user || !ok) return res.status(401).json({ error: \'Invalid email or password\' })',
+        fix: 'Run a dummy hash comparison when `user` is absent and send one identical `401` message for every failed login.',
       },
     ],
     recap: [
-      'Never store plaintext passwords or reversible encrypted copies; verification only needs a one-way verifier.',
-      'Fast hashes like SHA-256 allow rapid brute-force cracking; use slow password-hashing functions (bcrypt here, Argon2id for new systems).',
-      'Per-password random salts ensure identical passwords produce distinct hashes, embedded directly in the bcrypt output string.',
-      'Always use async bcrypt.hash and bcrypt.compare in Node.js so slow hashing does not block the event loop.',
-      "Enforce bcrypt's 72 UTF-8 byte limit using Buffer.byteLength on both enrollment (RangeError) and login (false).",
+      'Passwords require one-way, deliberately slow hashing—never plaintext, reversible encryption, or fast digests like MD5/SHA-256.',
+      'Per-password random salts stop rainbow tables and ensure identical passwords produce completely different hashes.',
+      'Use async `bcryptjs` methods so hashing does not block Node\'s event loop, and tune the work factor to ~200–500ms on production hardware.',
+      'Enforce `Buffer.byteLength(password, \'utf8\') <= 72` with bcrypt, and prefer Argon2id for brand-new production systems.',
+      'Normalize emails, never return `passwordHash`, and send identical `401` login messages with dummy-hash timing equalization.',
     ],
     tasks: [
       {
-        title: 'Verify distinct salts on identical fictional inputs',
+        title: 'Verify bcrypt salting and the 72-byte ceiling',
         prompt:
-          "Write a short async script that enrolls two fictional users (id 1 and id 2) with the same password 'demo-value-123' and confirms their hashes differ while both verify true and an unrelated string returns false.",
+          'Write a small standalone script `hash-check.mjs` that hashes the same fictional passphrase twice, tests `bcrypt.compare`, and proves why two long strings sharing the first 72 UTF-8 bytes collide under bcrypt unless rejected first.',
         steps: [
-          'Call enroll(1, p) and enroll(2, p) using the repaired adapter.',
-          'Assert Object.keys(a).sort() equals ["hash", "id"] and no password property exists.',
-          'Check a.hash !== b.hash and bcrypt.getRounds(a.hash) === 10.',
-          "Confirm matches(a, p) is true and matches(a, 'unrelated-example') is false.",
+          'Install `bcryptjs` in a scratch folder and import it with `import bcrypt from \'bcryptjs\'`.',
+          'Hash `paper-harbor-9142!` twice with cost `10` and assert the two hash strings are different yet both verify `true`.',
+          'Build `base = \'a\'.repeat(72)` and compare `base + \'-ONE\'` against a hash of `base + \'-TWO\'` to observe silent truncation.',
+          'Add a guard using `Buffer.byteLength(pw, \'utf8\') <= 72` and confirm it rejects both strings before hashing.',
         ],
         expected:
-          'Console prints { distinct: true, rounds: 10, right: true, wrong: false } with no plaintext stored.',
+          'Both hashes differ and match the original passphrase, bcrypt unexpectedly returns `true` for the unguarded 76-byte strings, and your `Buffer.byteLength` guard blocks them.',
         reference: {
-          label: 'Salt uniqueness verification check',
+          label: 'hash-check.mjs',
           language: 'js',
-          source: `import bcrypt from 'bcryptjs'
-import { enroll, matches } from './passwordAdapter.js'
-
-const sample = 'demo-value-123'
-const a = await enroll(1, sample)
-const b = await enroll(2, sample)
-
-console.log({
-  fields: Object.keys(a).sort(),
-  distinct: a.hash !== b.hash,
-  rounds: bcrypt.getRounds(a.hash),
-  right: await matches(a, sample),
-  wrong: await matches(a, 'unrelated-example'),
-})`,
-          note: 'Always run experiments with obviously fictional strings—never enter or log a real password.',
-        },
-      },
-      {
-        title: 'Test the multibyte boundary at 72 vs 74 bytes',
-        prompt:
-          "Write a quick check proving 'é'.repeat(36) is accepted while 'é'.repeat(37) throws RangeError during enrollment and returns false during matching.",
-        steps: [
-          "Compute Buffer.byteLength('é'.repeat(36), 'utf8') and confirm it equals 72.",
-          "Enroll id 1 with 'é'.repeat(36) and save the returned record.",
-          "Try enrolling id 9 with 'é'.repeat(37) inside try/catch and confirm RangeError.",
-          "Call matches(record, 'é'.repeat(37)) and confirm it resolves to false.",
-        ],
-        expected:
-          'The 72-byte input enrolls cleanly; the 74-byte input throws RangeError on enroll and returns false on matches.',
-        reference: {
-          label: 'Multibyte UTF-8 boundary test',
-          language: 'js',
-          source: `import { Buffer } from 'node:buffer'
-import { enroll, matches } from './passwordAdapter.js'
-
-const exact72 = 'é'.repeat(36)
-const over74 = 'é'.repeat(37)
-console.log('bytes:', Buffer.byteLength(exact72, 'utf8'), Buffer.byteLength(over74, 'utf8'))
-
-const record = await enroll(1, exact72)
-let threwRangeError = false
-try {
-  await enroll(9, over74)
-} catch (err) {
-  threwRangeError = err instanceof RangeError
-}
-console.log({ threwRangeError, overMatches: await matches(record, over74) })`,
-          note: 'In production apps with long passphrases, prefer Argon2id so users are not restricted to 72 bytes.',
+          source: [
+            'import bcrypt from \'bcryptjs\'',
+            '',
+            'const h1 = await bcrypt.hash(\'paper-harbor-9142!\', 10)',
+            'const h2 = await bcrypt.hash(\'paper-harbor-9142!\', 10)',
+            'console.log(\'Different hashes:\', h1 !== h2)',
+            'console.log(\'Both verify:\', await bcrypt.compare(\'paper-harbor-9142!\', h1) && await bcrypt.compare(\'paper-harbor-9142!\', h2))',
+            '',
+            'const base = \'a\'.repeat(72)',
+            'const truncatedHash = await bcrypt.hash(base + \'-ONE\', 10)',
+            'console.log(\'Unguarded collision:\', await bcrypt.compare(base + \'-TWO\', truncatedHash))',
+            '',
+            'const isSafe = (pw) => Buffer.byteLength(pw, \'utf8\') <= 72',
+            'console.log(\'Guard rejects 76 bytes:\', isSafe(base + \'-ONE\') === false)',
+          ].join('\n'),
+          note: 'Seeing bcrypt return `true` for two different 76-byte passwords makes the 72-byte rule impossible to forget.',
         },
       },
     ],
     questions: [
       {
-        question: 'Two users register with the exact same fictional password. What should independent salted bcrypt hashes look like?',
+        question: 'Why is SHA-256 unsuitable for storing user passwords even though it is cryptographically secure for file checksums?',
         options: [
-          'Identical strings so the database can index them quickly',
-          'Different strings, while bcrypt.compare returns true for both',
-          'The same prefix followed by the user id appended at the end',
-          'Encrypted strings that your login handler decrypts before comparing',
-        ],
-        correct: 1,
-        explanation:
-          'bcrypt generates a fresh random salt per hash and embeds it inside the returned string. Identical inputs therefore yield completely different hashes, yet bcrypt.compare reads the embedded salt to verify each one accurately.',
-      },
-      {
-        question: "Why does 'é'.repeat(37) fail bcrypt's limit even though its JavaScript .length is 37?",
-        options: [
-          'JavaScript doubles every string length inside async functions',
-          'bcrypt only accepts ASCII characters and bans Unicode letters',
-          "Each 'é' encodes to 2 UTF-8 bytes, making the input 74 bytes long",
-          'Node.js pads every password to a multiple of 64 bytes',
+          'SHA-256 output is reversible with a public key.',
+          'SHA-256 only accepts ASCII passwords shorter than 32 characters.',
+          'SHA-256 is designed to run extremely fast, letting attackers test billions of guesses per second on GPUs.',
+          'SHA-256 requires sending the password in plaintext on every login.',
         ],
         correct: 2,
         explanation:
-          "JavaScript's .length counts UTF-16 code units, whereas bcrypt operates on UTF-8 bytes and truncates beyond 72 bytes. Thirty-seven 'é' characters take 74 UTF-8 bytes, so Buffer.byteLength(password, 'utf8') is required.",
+          'SHA-256 is one-way and collision-resistant, which makes it great for checksums—but its speed helps attackers brute-force weak human passwords massively faster than slow, memory-hard algorithms like Argon2id or bcrypt.',
       },
       {
-        question: 'Which statement best describes password hashing guidance for a brand-new production system?',
+        question: 'A user signs up with a password made of 19 lock emojis (`🔒`). Why must you check `Buffer.byteLength(password, \'utf8\')` instead of `password.length` with bcrypt?',
         options: [
-          'Use SHA-256 without a salt because modern CPUs verify it quickly',
-          'Use bcrypt with cost 4 so login stays under 1 millisecond',
-          'Use reversible AES encryption with a hardcoded key in source code',
-          'Evaluate Argon2id against current guidance, benchmark cost, and layer rate limits',
+          'bcrypt refuses strings containing numbers unless converted to buffers.',
+          '`password.length` reports 38 UTF-16 code units while UTF-8 encodes those emojis as 76 bytes, causing bcrypt to silently truncate past byte 72.',
+          '`Buffer.byteLength` encrypts the password before salting.',
+          '`password.length` throws a `RangeError` on emoji characters.',
+        ],
+        correct: 1,
+        explanation:
+          'Each non-BMP emoji takes 2 UTF-16 code units in JavaScript `.length` but 4 bytes in UTF-8 (`19 × 4 = 76` bytes). bcrypt truncates silently after 72 bytes, so checking UTF-8 byte length catches passwords that `.length` misses.',
+      },
+      {
+        question: 'What is the main benefit of returning `"Invalid email or password"` for both missing emails and wrong passwords on `POST /login`?',
+        options: [
+          'It lets the browser cache failed login responses.',
+          'It eliminates the need to hash passwords on signup.',
+          'It automatically upgrades bcrypt hashes to Argon2id.',
+          'It prevents attackers from discovering which email addresses have registered accounts (user enumeration).',
         ],
         correct: 3,
         explanation:
-          'bcrypt is important for repairing legacy systems, but new deployments should evaluate memory-hard Argon2id, tune cost on real hardware, and combine hashing with rate limiting, MFA, and safe reset flows.',
+          'Consistent `401` messages paired with a dummy hash comparison hide whether an email exists in your database, blocking both message-based and timing-based account enumeration.',
       },
     ],
-    nextPreview:
-      'Now that you can verify passwords safely at sign-in, Day 70 explores how to keep users logged in using short-lived JWT access tokens and rotating HttpOnly refresh cookies.',
     xray: 'http',
     xrayNote:
-      'Open the HTTP x-ray and send a POST request as guest. Sign-in is the gate that verifies a credential and establishes identity before any protected route can run.',
+      'Watch the `POST /login` request body send the password once over HTTPS while the response returns only safe profile JSON (`200`) or a generic `401`—never `passwordHash`.',
+    nextPreview:
+      'Day 70 builds on login verification by keeping users signed in across requests using server sessions, short-lived JWTs with `jose`, and rotating `HttpOnly` refresh cookies.',
   },
   {
     day: 70,
-    title: 'JWTs & rotating HttpOnly refresh cookies',
+    title: 'Sessions, JWTs & Rotating Refresh Cookies',
     kind: 'Concept',
-    topics: ['Access JWTs with jose', 'Opaque refresh tokens', 'HttpOnly cookie flags', 'Token rotation & reuse'],
-    minutes: 28,
+    topics: [
+      'Stateless HTTP: server sessions vs JWTs',
+      'Short-lived access JWTs with jose',
+      'HttpOnly, Secure, SameSite=Strict refresh cookies',
+      'Single-use refresh rotation and family revocation',
+      'Logout and CSRF fundamentals',
+    ],
+    minutes: 35,
     overview:
-      "After verifying a password, your server needs a safe way to remember who the user is across requests. Storing one long-lived token everywhere makes theft devastating. In this lesson, you will pair a 5-minute signed JWT access token (built with jose) with a rotating, single-use opaque refresh handle inside a hardened HttpOnly cookie.",
+      'HTTP has the memory of a goldfish: once `POST /login` finishes, the very next request arrives with zero memory of who just logged in. Today you will compare the two main ways web apps remember authenticated users—stateful server sessions and stateless JWTs—then combine the best of both worlds with short-lived `jose` access JWTs and single-use rotating refresh cookies.',
     objectives: [
-      'Construct and verify short-lived access JWTs with sub, iss, aud, iat, and exp claims using jose.',
-      'Configure refresh cookies with HttpOnly, Secure, SameSite=Strict, and Path=/refresh.',
-      'Implement one-time refresh token rotation and revoke the whole session family on token reuse.',
-      'Distinguish classroom simplifications (in-memory family, local key) from production session architecture.',
+      'Compare stateful server-side sessions and stateless JWTs across revocation, scaling, and payload visibility.',
+      'Sign and verify short-lived access JWTs with `jose` using explicit `sub`, `iss`, `aud`, `iat`, `exp`, and `algorithms` checks.',
+      'Configure opaque refresh tokens inside `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/refresh` cookies and store only their SHA-256 hashes.',
+      'Implement single-use refresh token rotation with full family revocation on token reuse, plus clean logout and CSRF defenses.',
     ],
     prerequisites:
-      'Day 69 (password hashing and sign-in verification) plus basic knowledge of HTTP headers and Express routes.',
+      'Day 69 password verification and familiarity with HTTP headers, cookies, and `async/await` middleware.',
     sections: [
       {
-        heading: 'Short-lived access JWTs with standard claims',
+        heading: 'Stateless HTTP: Stateful Sessions vs Stateless JWTs',
         body: [
-          "A JSON Web Token (JWT) has three Base64URL-encoded parts separated by dots: header, payload, and signature. Because the payload is only encoded—not encrypted—anyone holding a JWT can read its claims, so never put secrets or passwords inside it. The signature simply proves the token was minted by a holder of the signing key and has not been altered.",
-          "Access tokens should expire quickly (for example, 5 minutes, or 300 seconds) so a leaked token has a small blast window. Always set and verify standard claims: sub (subject/user id), iss (issuer—who minted it), aud (audience—which service may accept it), iat (issued at), and exp (expiration).",
-          "In JavaScript, jose is a modern, well-maintained library built on Web Crypto. Passing algorithms: ['HS256'], issuer, and audience to jwtVerify stops attackers from swapping algorithms or replaying a token intended for a different service.",
-        ],
-        code: {
-          label: 'Signing and verifying a 5-minute JWT with jose',
-          language: 'js',
-          source: `import { SignJWT, jwtVerify } from 'jose'
-
-const key = crypto.getRandomValues(new Uint8Array(32))
-
-const token = await new SignJWT({})
-  .setProtectedHeader({ alg: 'HS256' })
-  .setSubject('u7')
-  .setIssuer('techgrep-lab')
-  .setAudience('reader')
-  .setIssuedAt()
-  .setExpirationTime('5m')
-  .sign(key)
-
-const { payload } = await jwtVerify(token, key, {
-  algorithms: ['HS256'],
-  issuer: 'techgrep-lab',
-  audience: 'reader',
-})
-console.log(payload.sub, payload.exp - payload.iat)`,
-          explanation:
-            'setExpirationTime("5m") makes payload.exp exactly 300 seconds after payload.iat. In production, load signing keys from a secrets manager or KMS and prefer rotating asymmetric keys (such as EdDSA or RS256) when multiple services verify tokens.',
-          output: `u7 300`,
-        },
-      },
-      {
-        heading: 'Opaque refresh cookies and browser security flags',
-        body: [
-          "If access tokens expire every 5 minutes, users would constantly log back in unless you also issue a refresh credential. Unlike the JWT, a refresh token should be an opaque random handle—such as crypto.randomUUID()—that carries zero user data itself and merely points to a server-side session record.",
-          "Store that refresh handle in a cookie instead of localStorage so JavaScript running on the page cannot steal it during a cross-site scripting (XSS) attack. Each cookie attribute narrows the attack surface in a distinct way.",
-          "Note one common misconception: HttpOnly does NOT stop the browser from sending the cookie on matching requests. It only hides the cookie from document.cookie scripts; the browser still attaches it automatically when the URL, scheme, path, and SameSite rules match.",
+          'Because HTTP forgets you between requests, every protected API call must carry proof of login. There are two classic designs. In a **stateful session**, the server stores a session row (in Redis or a database) and sends the browser a random, meaningless session ID cookie. On each request, the server looks up that ID. Logging someone out immediately is effortless—just delete the row.',
+          'In a **stateless JWT (JSON Web Token)**, the server signs a tiny JSON claim set (`sub`, `role`, `exp`) with a secret key and hands it to the client. Any server sharing the secret (or public key) can verify the signature in memory without touching the database. The catch is revocation: once issued, a valid JWT keeps working until `exp` arrives unless you track a denylist.',
+          'Remember one crucial fact beginners often miss: standard JWTs are **signed, not encrypted**. Anyone who grabs the token can Base64URL-decode the middle payload section and read the claims. Never put passwords, secrets, or sensitive personal data inside a JWT payload.',
         ],
         table: {
-          columns: ['Cookie attribute', 'What it enforces', 'Why it matters'],
+          columns: ['Dimension', 'Stateful Session Cookie', 'Stateless Access JWT'],
           rows: [
-            ['HttpOnly', 'Blocks JavaScript access via document.cookie', 'Limits XSS theft of the refresh handle'],
-            ['Secure', 'Browser sends cookie over HTTPS only', 'Prevents plaintext interception on public networks'],
-            ['SameSite=Strict', 'Withholds cookie on cross-site requests', 'Strongly reduces CSRF risk on refresh'],
-            ['Path=/refresh', 'Only attaches cookie to /refresh requests', 'Avoids leaking the refresh handle on every API call'],
-            ['maxAge', 'Bounds browser cookie lifetime to session expiry', 'Clears stale handles promptly'],
+            ['Where state lives', 'Database or Redis on server', 'Signed claims on the client'],
+            ['Per-request lookup', '1 fast store read', 'CPU signature check (no DB read)'],
+            ['Instant logout/ban', 'Easy — delete session record', 'Hard — wait for short `exp` or denylist'],
+            ['Visibility', 'Opaque ID (reveals nothing)', 'Readable Base64URL payload (signed only)'],
+            ['Best fit', 'Classic server-rendered & web apps', 'Short-lived API proofs paired with refresh cookies'],
           ],
         },
-      },
-      {
-        heading: 'One-time rotation and session family revocation',
-        body: [
-          "A static refresh token that works repeatedly gives an attacker silent access until it expires. Rotation fixes that: every time POST /refresh succeeds, the server marks the presented handle as spent, clears it as the active handle, mints a brand-new UUID, and returns a fresh access JWT plus the new Set-Cookie header.",
-          "Even more importantly, track a set of spent handles for each session family. If someone presents an already-spent handle, that is a strong signal the cookie was stolen and replayed by either an attacker or the legitimate user after theft. Respond with 401 and revoke the entire session family by clearing family.current—forcing both parties to re-authenticate.",
-          "Order of operations matters during async work. Mark the current handle spent and set family.current = null BEFORE awaiting SignJWT(...).sign(key). That closes a race window where two concurrent refresh requests could both pass validation before either finishes signing.",
-        ],
         code: {
-          label: 'State transitions inside one session family',
-          language: 'text',
-          source: `POST /session  ->  current = UUID-1, spent = {},       returns JWT-1 + Cookie(UUID-1)
-POST /refresh  ->  (UUID-1) valid -> spent={UUID-1}, current=UUID-2, returns JWT-2 + Cookie(UUID-2)
-POST /refresh  ->  (UUID-1) REUSED! -> revoke family (current = null) -> 401
-POST /refresh  ->  (UUID-2) family revoked! -> 401`,
+          label: 'jwt-is-readable.js',
+          language: 'js',
+          source: [
+            '// The middle segment of header.payload.signature is plain Base64URL, NOT encrypted',
+            'const fakePayload = Buffer.from(',
+            '  JSON.stringify({ sub: \'usr_42\', role: \'member\', iss: \'pulseboard-api\' })',
+            ').toString(\'base64url\')',
+            '',
+            'const decoded = JSON.parse(Buffer.from(fakePayload, \'base64url\').toString(\'utf8\'))',
+            'console.log(decoded)',
+          ].join('\n'),
           explanation:
-            'An unknown random string returns 401 without disrupting a legitimate session. Only reuse of a previously issued spent handle triggers family-wide revocation.',
+            'Signing stops tampering (changing `member` to `admin` breaks the signature), but signing never hides the contents from someone inspecting the token.',
+          output: '{ sub: \'usr_42\', role: \'member\', iss: \'pulseboard-api\' }',
         },
       },
       {
-        heading: 'Classroom lab vs. production session systems',
+        heading: 'Short-Lived Access JWTs with `jose`',
         body: [
-          "In a single-process learning lab, storing family in memory and generating an ephemeral key at startup keeps the focus strictly on token mechanics. In real deployments, multiple server replicas share traffic and restart frequently.",
-          "Production refresh flows store session rows in a durable shared store (such as Postgres or Redis) and perform consume-and-replace inside an atomic transaction or Lua script so concurrent requests cannot double-spend a handle. They also pair SameSite=Strict with explicit CSRF checks where cross-site flows exist, log security events without raw token values, and let users view or revoke active devices.",
+          'Modern full-stack apps often pair a **short-lived access JWT** (5 to 15 minutes) with a **longer-lived refresh token** (7 to 30 days) stored securely in a cookie. Even if an access JWT leaks, it expires quickly. We use the `jose` package because it is actively maintained, standards-compliant, and runs on standard Web Crypto APIs across Node.js, edge runtimes, and tests.',
+          'Every access JWT you issue should include five standard claims: `sub` (who the token belongs to, usually the user ID), `iss` (issuer—your API name), `aud` (audience—which app may accept it), `iat` (issued-at timestamp), and `exp` (expiration timestamp). Always generate your signing secret with high randomness (`crypto.randomBytes(32).toString(\'base64url\')`) and load it from an environment variable.',
+          'When verifying incoming tokens in middleware, pass explicit `issuer`, `audience`, and `algorithms: [\'HS256\']` options to `jwtVerify`. Locking down the allowed algorithm prevents confusion bugs where a token tries to claim an unexpected algorithm.',
+        ],
+        code: {
+          label: 'tokens.js',
+          language: 'js',
+          source: [
+            'import { SignJWT, jwtVerify } from \'jose\'',
+            '',
+            '// Classroom fallback ONLY when unset; production MUST crash if JWT_SECRET is missing',
+            'const secretKey = new TextEncoder().encode(',
+            '  process.env.JWT_SECRET ?? \'classroom-demo-secret-min-32-bytes-long!\'',
+            ')',
+            'const ISSUER = \'pulseboard-api\'',
+            'const AUDIENCE = \'pulseboard-web\'',
+            '',
+            'export async function signAccessToken(user) {',
+            '  return new SignJWT({ role: user.role })',
+            '    .setProtectedHeader({ alg: \'HS256\' })',
+            '    .setSubject(user.id)',
+            '    .setIssuer(ISSUER)',
+            '    .setAudience(AUDIENCE)',
+            '    .setIssuedAt()',
+            '    .setExpirationTime(\'15m\')',
+            '    .sign(secretKey)',
+            '}',
+            '',
+            'export async function verifyAccessToken(token) {',
+            '  const { payload } = await jwtVerify(token, secretKey, {',
+            '    issuer: ISSUER,',
+            '    audience: AUDIENCE,',
+            '    algorithms: [\'HS256\'],',
+            '  })',
+            '  return payload',
+            '}',
+          ].join('\n'),
+          explanation:
+            'Keep the access token in JavaScript memory (not `localStorage`, which any XSS script can read) and send it via the `Authorization: Bearer <token>` header.',
+        },
+      },
+      {
+        heading: 'Opaque Refresh Cookies with Strict Security Flags',
+        body: [
+          'If access tokens expire in 15 minutes, how do users stay logged in for a week without retyping their password? With a refresh token—an opaque, randomly generated 256-bit string (`crypto.randomBytes(32).toString(\'base64url\')`). Notice something neat: unlike human passwords, this token already has 256 bits of true randomness, so storing a fast **SHA-256 hash** of the refresh token in your database is completely safe and prevents a database dump from handing attackers usable refresh tokens.',
+          'You send that raw refresh token inside a cookie locked down with four flags: `HttpOnly` blocks JavaScript (`document.cookie`) from reading it; `Secure` tells the browser to send it only over HTTPS; `SameSite=Strict` blocks cross-site requests from attaching it; and `Path=/refresh` limits the browser to sending that heavy credential only to your refresh endpoint instead of every image, CSS, and API call.',
+          'Classroom note: browsers treat `http://localhost` specially for development, while plain `http://192.168.x.x` drops `Secure` cookies silently. Gate `secure: process.env.NODE_ENV === \'production\'` during local study, and verify `Secure` is always enabled on live HTTPS deployments.',
         ],
         points: [
-          'Return only { access: token } in the JSON body; keep the refresh handle exclusively in the cookie.',
-          'Never skip expiry checks (Date.now() >= family.expires) even if the handle string matches.',
-          'Treat unknown cookies with 401 only, so random noise cannot denial-of-service a real user.',
-          'Keep signing keys outside code in a secrets manager or KMS and enforce algorithms explicitly on verify.',
+          '`HttpOnly`: hides the refresh token from JavaScript so XSS cannot steal it directly.',
+          '`Secure`: requires HTTPS so eavesdroppers on public Wi-Fi cannot sniff the cookie.',
+          '`SameSite=Strict`: prevents cross-site forms or links from sending the cookie automatically.',
+          '`Path=/refresh`: shrinks the cookie\'s exposure to only the token refresh route.',
         ],
+        code: {
+          label: 'refresh-cookie.js',
+          language: 'js',
+          source: [
+            'import crypto from \'node:crypto\'',
+            '',
+            'export function generateRefreshToken() {',
+            '  return crypto.randomBytes(32).toString(\'base64url\')',
+            '}',
+            '',
+            'export function hashToken(rawToken) {',
+            '  // Safe here ONLY because rawToken has 256 bits of random entropy',
+            '  return crypto.createHash(\'sha256\').update(rawToken).digest(\'hex\')',
+            '}',
+            '',
+            'export function setRefreshCookie(res, rawToken) {',
+            '  res.cookie(\'refreshToken\', rawToken, {',
+            '    httpOnly: true,',
+            '    secure: process.env.NODE_ENV === \'production\',',
+            '    sameSite: \'strict\',',
+            '    path: \'/refresh\',',
+            '    maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days',
+            '  })',
+            '}',
+          ].join('\n'),
+          explanation:
+            'Always keep a tiny helper for cookie options so `res.cookie` and `res.clearCookie` share identical `path`, `sameSite`, `httpOnly`, and `secure` settings.',
+        },
+      },
+      {
+        heading: 'Single-Use Rotation, Family Revocation, Logout & CSRF',
+        body: [
+          'Single-use refresh rotation means every call to `POST /refresh` consumes the old refresh token and replaces it with a brand-new token in the same **token family** (`familyId`). Think of a family as one login session on one device. Normally, the browser throws away token #1 once token #2 arrives, so token #1 should never appear again.',
+          'Now imagine an attacker steals token #1 and waits. Either the user refreshes first (making token #1 marked as `usedAt`) and the attacker later replays token #1, or the attacker refreshes first and the user later replays token #1. The moment the server sees a previously used token presented again, it detects theft, revokes **every** token in that `familyId`, clears the cookie, and returns `401`—forcing both the attacker and the legitimate user to sign in fresh.',
+          'Logout deletes or revokes the current `familyId` in the database and calls `res.clearCookie` with the exact same `path: \'/refresh\'`. Finally, why does CSRF (Cross-Site Request Forgery) matter here? Normal API routes that expect `Authorization: Bearer` headers are immune to classic CSRF because browsers never attach Bearer headers automatically. Cookie-bearing routes like `POST /refresh` and `POST /logout` *do* receive cookies automatically—so combining `SameSite=Strict`, `POST`-only verbs, and checking the `Origin` header keeps malicious websites from triggering them on a user\'s behalf.',
+        ],
+        code: {
+          label: 'rotate-refresh.js',
+          language: 'js',
+          source: [
+            'export async function rotateRefreshRecord(store, rawCookieToken, now = Date.now()) {',
+            '  const hash = hashToken(rawCookieToken)',
+            '  const record = store.get(hash)',
+            '  if (!record || record.revokedAt || record.expiresAt <= now) {',
+            '    return { ok: false, reason: \'invalid\' }',
+            '  }',
+            '  if (record.usedAt) {',
+            '    // Reuse detected! Revoke the entire login family immediately',
+            '    for (const item of store.values()) {',
+            '      if (item.familyId === record.familyId) item.revokedAt = now',
+            '    }',
+            '    return { ok: false, reason: \'reuse_detected\' }',
+            '  }',
+            '  record.usedAt = now',
+            '  const nextRaw = generateRefreshToken()',
+            '  store.set(hashToken(nextRaw), {',
+            '    userId: record.userId,',
+            '    role: record.role,',
+            '    familyId: record.familyId,',
+            '    expiresAt: now + 7 * 24 * 60 * 60 * 1000,',
+            '    usedAt: null,',
+            '    revokedAt: null,',
+            '  })',
+            '  return { ok: true, userId: record.userId, role: record.role, nextRaw }',
+            '}',
+          ].join('\n'),
+          explanation:
+            'In production MongoDB or PostgreSQL, perform the `usedAt` flip atomically (e.g., `findOneAndUpdate({ tokenHash, usedAt: null, revokedAt: null }, { $set: { usedAt: now } })`) so two parallel browser tabs cannot both succeed with the same token.',
+        },
       },
     ],
     workedExample: {
-      title: 'Fix long-lived tokens and static refresh cookies',
+      title: 'Tracing Login → Protected Call → Refresh Rotation → Reuse Attack',
       scenario:
-        "An Express auth service issues 1-day JWTs, reuses a fixed refresh string 'same-example-value', sets no cookie flags, and accepts old handles forever. Patch it so /session and /refresh rotate UUID handles inside a 5-minute JWT + hardened cookie flow.",
+        'Maya logs in from her laptop, calls `/api/me` with her short-lived access JWT, refreshes smoothly when it expires, and then a stolen old cookie is replayed.',
       steps: [
         {
-          label: 'Generate an opaque handle and shorten the JWT',
+          label: 'Issue access JWT + family #1 refresh token on login',
           detail:
-            'Replace the hardcoded refresh string with crypto.randomUUID() and change the JWT expiry from 1d to 5m (300 seconds).',
-          code: `family.current = crypto.randomUUID()
-const token = await new SignJWT({})
-  .setProtectedHeader({ alg: 'HS256' })
-  .setSubject('u7').setIssuer('techgrep-lab').setAudience('reader')
-  .setIssuedAt().setExpirationTime('5m').sign(key)`,
+            'Create a new `familyId` (`crypto.randomUUID()`), store only `hashToken(rawRefresh)` in `refreshStore`, set the `HttpOnly` cookie scoped to `Path=/refresh`, and return `{ accessToken }` in JSON.',
+          code: [
+            'const familyId = crypto.randomUUID()',
+            'const rawRefresh = generateRefreshToken()',
+            'refreshStore.set(hashToken(rawRefresh), { userId: user.id, role: user.role, familyId, expiresAt: Date.now() + 7 * 86400_000, usedAt: null, revokedAt: null })',
+            'setRefreshCookie(res, rawRefresh)',
+            'res.json({ accessToken: await signAccessToken(user) })',
+          ].join('\n'),
           language: 'js',
         },
         {
-          label: 'Lock down the refresh cookie attributes',
+          label: 'Protect API routes with `requireAuth` middleware',
           detail:
-            'Scope the cookie to /refresh and enable httpOnly, secure, sameSite: "strict", and remaining maxAge.',
-          code: `res.cookie('refresh', family.current, {
-  path: '/refresh',
-  httpOnly: true,
-  secure: true,
-  sameSite: 'strict',
-  maxAge: Math.max(0, family.expires - Date.now()),
-})`,
-          language: 'js',
+            'Extract `Bearer <token>` from `Authorization`, verify via `verifyAccessToken`, attach `req.user = { id: payload.sub, role: payload.role }`, and return `401` on missing/expired/invalid tokens.',
         },
         {
-          label: 'Check missing, reused, mismatched, and expired handles',
+          label: 'Handle `POST /refresh` with Origin check and rotation',
           detail:
-            'Handle reuse revokes family.current so even the newer handle stops working. Missing, unknown, or expired handles simply return 401.',
-          code: `if (!handle) return res.sendStatus(401)
-if (family.spent.has(handle)) {
-  family.current = null
-  return res.sendStatus(401)
-}
-if (handle !== family.current || Date.now() >= family.expires) {
-  return res.sendStatus(401)
-}`,
-          language: 'js',
+            'Confirm the `Origin` header matches your allowed frontend origin, rotate the token, set the new cookie, and respond with a fresh 15-minute access JWT. If `reuse_detected`, clear the cookie and return `401`.',
         },
         {
-          label: 'Consume the handle before awaiting signing',
+          label: 'Clear cookie and revoke family on `POST /logout`',
           detail:
-            'Record handle in family.spent and clear family.current before calling await issue(res) so concurrent requests cannot reuse it.',
-          code: `family.spent.add(handle)
-family.current = null
-await issue(res)`,
-          language: 'js',
+            'Match `familyId` from the refresh cookie, mark every token in that family revoked, and clear the cookie using matching `path: \'/refresh\'`.',
         },
       ],
       solution: {
-        label: 'Complete rotating refresh service',
+        label: 'session-middleware.js',
         language: 'js',
-        source: `import express from 'express'
-import { SignJWT, jwtVerify } from 'jose'
-
-const app = express()
-const key = crypto.getRandomValues(new Uint8Array(32))
-export const family = { current: null, spent: new Set(), expires: 0 }
-
-export const verify = token => jwtVerify(token, key, {
-  algorithms: ['HS256'], issuer: 'techgrep-lab', audience: 'reader',
-})
-
-async function issue(res) {
-  family.current = crypto.randomUUID()
-  const token = await new SignJWT({})
-    .setProtectedHeader({ alg: 'HS256' })
-    .setSubject('u7').setIssuer('techgrep-lab').setAudience('reader')
-    .setIssuedAt().setExpirationTime('5m').sign(key)
-  res.cookie('refresh', family.current, {
-    path: '/refresh',
-    httpOnly: true,
-    secure: true,
-    sameSite: 'strict',
-    maxAge: Math.max(0, family.expires - Date.now()),
-  })
-  res.json({ access: token })
-}
-
-app.post('/session', async (req, res) => {
-  family.spent.clear()
-  family.expires = Date.now() + 86400000
-  await issue(res)
-})
-
-app.post('/refresh', async (req, res) => {
-  const pair = (req.get('cookie') || '').split(';')
-    .map(x => x.trim()).find(x => x.startsWith('refresh='))
-  const handle = pair?.slice(8)
-  if (!handle) return res.sendStatus(401)
-  if (family.spent.has(handle)) {
-    family.current = null
-    return res.sendStatus(401)
-  }
-  if (handle !== family.current || Date.now() >= family.expires) {
-    return res.sendStatus(401)
-  }
-  family.spent.add(handle)
-  family.current = null
-  await issue(res)
-})
-
-export default app`,
+        source: [
+          'import express from \'express\'',
+          'import { verifyAccessToken, signAccessToken } from \'./tokens.js\'',
+          'import { rotateRefreshRecord, setRefreshCookie, hashToken } from \'./refresh-cookie.js\'',
+          '',
+          'const router = express.Router()',
+          'const ALLOWED_ORIGIN = process.env.WEB_ORIGIN ?? \'http://localhost:5173\'',
+          'const refreshStore = new Map() // Classroom stand-in for MongoDB/Postgres',
+          '',
+          'export async function requireAuth(req, res, next) {',
+          '  const header = req.get(\'Authorization\') ?? \'\'',
+          '  if (!header.startsWith(\'Bearer \')) {',
+          '    return res.status(401).json({ error: \'Authentication required\' })',
+          '  }',
+          '  try {',
+          '    const payload = await verifyAccessToken(header.slice(7))',
+          '    req.user = { id: payload.sub, role: payload.role }',
+          '    return next()',
+          '  } catch {',
+          '    return res.status(401).json({ error: \'Invalid or expired token\' })',
+          '  }',
+          '}',
+          '',
+          'router.post(\'/refresh\', async (req, res) => {',
+          '  // Defense-in-depth CSRF check for cookie-authenticated POST',
+          '  const origin = req.get(\'Origin\')',
+          '  if (origin && origin !== ALLOWED_ORIGIN) {',
+          '    return res.status(403).json({ error: \'Forbidden origin\' })',
+          '  }',
+          '  const raw = req.cookies?.refreshToken',
+          '  if (!raw) return res.status(401).json({ error: \'Missing refresh cookie\' })',
+          '',
+          '  const result = await rotateRefreshRecord(refreshStore, raw)',
+          '  if (!result.ok) {',
+          '    res.clearCookie(\'refreshToken\', { httpOnly: true, sameSite: \'strict\', path: \'/refresh\', secure: process.env.NODE_ENV === \'production\' })',
+          '    return res.status(401).json({ error: \'Session expired, please sign in again\' })',
+          '  }',
+          '  setRefreshCookie(res, result.nextRaw)',
+          '  const accessToken = await signAccessToken({ id: result.userId, role: result.role })',
+          '  return res.json({ accessToken })',
+          '})',
+          '',
+          'router.post(\'/logout\', (req, res) => {',
+          '  const raw = req.cookies?.refreshToken',
+          '  if (raw) {',
+          '    const record = refreshStore.get(hashToken(raw))',
+          '    if (record) {',
+          '      for (const item of refreshStore.values()) {',
+          '        if (item.familyId === record.familyId) item.revokedAt = Date.now()',
+          '      }',
+          '    }',
+          '  }',
+          '  res.clearCookie(\'refreshToken\', { httpOnly: true, sameSite: \'strict\', path: \'/refresh\', secure: process.env.NODE_ENV === \'production\' })',
+          '  return res.sendStatus(204)',
+          '})',
+          '',
+          'export default router',
+        ].join('\n'),
       },
       result:
-        'POST /session returns a 300-second JWT for u7 and sets a scoped HttpOnly Secure SameSite=Strict cookie. Rotating once yields a new UUID handle and 200; replaying the first handle returns 401 and invalidates the replacement handle too.',
+        'A legitimate refresh rotates token #1 → #2 and returns a new 15-minute access JWT. If an attacker replays token #1 later, the entire `familyId` (including token #2) is revoked immediately and both clients receive `401`.',
     },
     mistakes: [
       {
-        title: 'Omitting issuer, audience, or algorithms on jwtVerify',
-        why: 'Accepting any signed JWT lets tokens issued by another app or with an unintended algorithm pass verification.',
-        wrong: `const { payload } = await jwtVerify(token, key)`,
-        right: `const { payload } = await jwtVerify(token, key, {
-  algorithms: ['HS256'], issuer: 'techgrep-lab', audience: 'reader',
-})`,
+        title: 'Saving refresh tokens or long-lived JWTs in localStorage',
+        why: 'Any single XSS bug or compromised third-party script can execute `localStorage.getItem(...)` and exfiltrate tokens silently.',
         language: 'js',
-        fix: 'Always pin allowed algorithms, expected issuer, and expected audience during verification.',
+        wrong: 'localStorage.setItem(\'refreshToken\', data.refreshToken)',
+        right: 'res.cookie(\'refreshToken\', raw, { httpOnly: true, secure: true, sameSite: \'strict\', path: \'/refresh\' })',
+        fix: 'Keep short-lived access JWTs in React memory only and store refresh tokens inside `HttpOnly` cookies.',
       },
       {
-        title: 'Leaving old refresh tokens valid or forgetting family revocation',
-        why: 'If a stolen token keeps working—or if reusing it only returns 401 without closing the family—an attacker keeps silent access.',
-        wrong: `if (handle !== family.current) return res.sendStatus(401)
-await issue(res)`,
-        right: `if (family.spent.has(handle)) {
-  family.current = null
-  return res.sendStatus(401)
-}
-if (handle !== family.current || Date.now() >= family.expires) {
-  return res.sendStatus(401)
-}
-family.spent.add(handle)
-family.current = null
-await issue(res)`,
+        title: 'Omitting `algorithms`, `issuer`, or `audience` in jwtVerify',
+        why: 'Skipping claim validation lets tokens minted for a different service (or signed with an unintended algorithm) pass verification.',
         language: 'js',
-        fix: 'Consume each handle before awaiting signing, and clear the active family if a spent handle reappears.',
+        wrong: 'const { payload } = await jwtVerify(token, secret)',
+        right: 'const { payload } = await jwtVerify(token, secret, { issuer: ISSUER, audience: AUDIENCE, algorithms: [\'HS256\'] })',
+        fix: 'Always verify `issuer`, `audience`, and an explicit allowlist of `algorithms`.',
       },
       {
-        title: 'Sending the refresh handle in JSON alongside the JWT',
-        why: 'Returning a refresh token in JSON encourages frontend code to save it in localStorage, exposing it to any XSS script.',
-        wrong: `res.json({ access: token, refresh: family.current })`,
-        right: `res.cookie('refresh', family.current, {
-  path: '/refresh', httpOnly: true, secure: true, sameSite: 'strict',
-  maxAge: Math.max(0, family.expires - Date.now()),
-})
-res.json({ access: token })`,
+        title: 'Calling res.clearCookie without matching the original path',
+        why: 'Browsers treat cookies with different `Path` attributes as distinct cookies, so logout silently leaves `Path=/refresh` behind.',
         language: 'js',
-        fix: 'Keep the refresh handle inside an HttpOnly cookie scoped to /refresh and return only the short-lived access JWT in JSON.',
+        wrong: 'res.clearCookie(\'refreshToken\')',
+        right: 'res.clearCookie(\'refreshToken\', { path: \'/refresh\', httpOnly: true, sameSite: \'strict\', secure: isProd })',
+        fix: 'Share one cookie options builder between login, refresh, and logout.',
       },
     ],
     recap: [
-      'Pair short-lived access JWTs (5 minutes) with opaque random refresh handles rather than one long-lived token.',
-      'Always set and validate sub, iss, aud, iat, exp, and allowed algorithms with jose.',
-      'HttpOnly hides cookies from document.cookie scripts, yet browsers still send them automatically on matching requests.',
-      'Combine HttpOnly, Secure, SameSite=Strict, Path=/refresh, and maxAge to shrink cookie exposure.',
-      'Consume each refresh handle once before signing a replacement, and revoke the entire family if a spent handle is reused.',
+      'Stateful sessions store login state on the server for instant revocation; stateless JWTs verify in memory with no DB hit but stay valid until `exp`.',
+      'JWT payloads are signed Base64URL, never encrypted—never embed secrets inside them.',
+      'Use `jose` with short `exp` (5–15 min) and strictly check `iss`, `aud`, and `algorithms` during verification.',
+      'Store SHA-256 hashes of 256-bit opaque refresh tokens in DB and deliver the raw token via `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/refresh` cookies.',
+      'Rotate refresh tokens on every use, revoke the entire `familyId` on reuse detection, and pair cookie routes with CSRF checks.',
     ],
     tasks: [
       {
-        title: 'Trace a rotation and replay attack against /session and /refresh',
+        title: 'Simulate refresh token reuse detection',
         prompt:
-          'Write a quick fetch or test script against the lab app that creates a session, rotates once successfully, replays the first cookie, and confirms the second cookie is now revoked.',
+          'Write a Node script that creates a refresh token family, rotates token #1 into token #2, replays token #1 (simulating theft), and verifies that token #2 is now rejected too.',
         steps: [
-          'Call POST /session and extract the first refresh name=value pair from Set-Cookie.',
-          'Call POST /refresh with that first cookie and assert status 200 and a different cookie value.',
-          'Replay the first cookie against POST /refresh and assert status 401.',
-          'Call POST /refresh with the second cookie and assert status 401 (family revoked).',
+          'Reuse `generateRefreshToken`, `hashToken`, and `rotateRefreshRecord` from the lesson.',
+          'Seed an in-memory `Map` with token #1 under `familyId: \'fam_demo\'`.',
+          'Rotate token #1 successfully to obtain `token2`, then call `rotateRefreshRecord` again with token #1.',
+          'Assert that the replay returns `{ ok: false, reason: \'reuse_detected\' }` and a follow-up attempt with `token2` returns `{ ok: false, reason: \'invalid\' }`.',
         ],
         expected:
-          'The first rotation succeeds with a fresh UUID cookie; both the replay and the follow-up call using the newer cookie return 401.',
+          'First rotation succeeds, replaying token #1 triggers `reuse_detected`, and token #2 is immediately revoked.',
         reference: {
-          label: 'Rotation and reuse sequence check',
+          label: 'test-rotation.mjs',
           language: 'js',
-          source: `const pair = r => String(r.headers.get('set-cookie')).split(';')[0]
-const a = await fetch('/session', { method: 'POST' })
-const b = await fetch('/refresh', { method: 'POST', headers: { cookie: pair(a) } })
-const reuse = await fetch('/refresh', { method: 'POST', headers: { cookie: pair(a) } })
-const revoked = await fetch('/refresh', { method: 'POST', headers: { cookie: pair(b) } })
-console.log({ rotateStatus: b.status, rotated: pair(a) !== pair(b), reuse: reuse.status, revoked: revoked.status })`,
-          note: 'In production, ensure an atomic database transaction performs consume-and-replace across multiple servers.',
-        },
-      },
-      {
-        title: 'Inspect JWT claims without confusing encoding for encryption',
-        prompt:
-          'Decode the middle segment of a freshly minted access JWT using Base64URL and confirm it carries sub, iss, aud, iat, and exp with a 300-second lifetime.',
-        steps: [
-          'Split the access token on "." and take index 1 (the payload).',
-          'Decode it with Buffer.from(segment, "base64url").toString("utf8") and JSON.parse.',
-          'Print the parsed object and calculate payload.exp - payload.iat.',
-          'Verify no password, cookie, or private secret appears in the payload.',
-        ],
-        expected:
-          'Decoded payload shows { sub: "u7", iss: "techgrep-lab", aud: "reader", iat: ..., exp: ... } with exp - iat === 300.',
-        reference: {
-          label: 'Decoding the JWT payload segment',
-          language: 'js',
-          source: `const segment = accessToken.split('.')[1]
-const payload = JSON.parse(Buffer.from(segment, 'base64url').toString('utf8'))
-console.log(payload, 'ttl:', payload.exp - payload.iat)`,
-          note: 'Decoding never verifies authenticity! Always trust claims only after jwtVerify succeeds.',
+          source: [
+            'import assert from \'node:assert/strict\'',
+            'import { generateRefreshToken, hashToken, rotateRefreshRecord } from \'./rotate-refresh.js\'',
+            '',
+            'const store = new Map()',
+            'const token1 = generateRefreshToken()',
+            'store.set(hashToken(token1), {',
+            '  userId: \'usr_1\', role: \'member\', familyId: \'fam_demo\',',
+            '  expiresAt: Date.now() + 60_000, usedAt: null, revokedAt: null,',
+            '})',
+            '',
+            'const first = await rotateRefreshRecord(store, token1)',
+            'assert.equal(first.ok, true)',
+            'const replay = await rotateRefreshRecord(store, token1)',
+            'assert.equal(replay.reason, \'reuse_detected\')',
+            'const victimNext = await rotateRefreshRecord(store, first.nextRaw)',
+            'assert.equal(victimNext.ok, false)',
+            'console.log(\'Family revocation verified!\')',
+          ].join('\n'),
+          note: 'Notice how both the replayed token and the victim\'s newer token stop working as soon as reuse is detected.',
         },
       },
     ],
     questions: [
       {
-        question: 'Does the HttpOnly flag stop the browser from sending a refresh cookie on matching requests?',
+        question: 'Which statement accurately describes a standard signed JWT (`header.payload.signature`)?',
         options: [
-          'Yes—JavaScript must manually read the cookie and set an Authorization header',
-          'No—it blocks document.cookie script access while the browser still attaches eligible cookies',
-          'Yes—unless the server also sends Access-Control-Allow-Origin: *',
-          'Only when the cookie is also given a Path=/refresh attribute',
+          'Its payload is encrypted so nobody can read `sub` or `role` without the secret key.',
+          'Its payload is readable Base64URL JSON, and its signature proves the server issued it and nobody altered it.',
+          'It automatically deletes itself from the user\'s browser on logout.',
+          'It replaces the need for HTTPS when sent over public Wi-Fi.',
         ],
         correct: 1,
         explanation:
-          'HttpOnly prevents client-side scripts from reading the cookie via document.cookie, reducing XSS exfiltration. The browser still automatically attaches it to requests matching its domain, path, Secure, and SameSite rules.',
+          'JWS (signed JWTs) guarantee integrity and authenticity, not confidentiality. Anyone holding the token can decode the payload, so never store sensitive secrets in it.',
       },
       {
-        question: 'Why should POST /refresh revoke the entire session family when a spent handle is presented?',
+        question: 'Why does the refresh endpoint revoke the ENTIRE `familyId` when it detects a previously rotated refresh token being reused?',
         options: [
-          'Because UUID strings expire permanently after one HTTP request across all users',
-          'To save memory in the Node.js event loop',
-          'Because reuse of a rotated handle signals likely cookie theft, so both old and new handles must be invalidated',
-          'Because JWTs cannot be signed twice for the same user id',
-        ],
-        correct: 2,
-        explanation:
-          'Under normal single-use rotation, a legitimate client only sends the latest handle. If an older spent handle shows up again, either an attacker replayed a stolen cookie or the victim used an old one after theft—revoking the family forces fresh sign-in.',
-      },
-      {
-        question: 'Why does the refresh route clear family.current and record the spent handle BEFORE awaiting SignJWT.sign?',
-        options: [
-          'To avoid a race window where two concurrent requests spend the same handle before signing completes',
-          'Because jose refuses to sign a JWT if family.current is non-null',
-          'To shorten the JWT lifetime from 1 day to 5 minutes',
-          'Because Express deletes cookies after the first await expression',
+          'Because either the attacker or the real user holds a stolen token from that login session, so invalidating the whole chain forces clean re-authentication.',
+          'Because browsers cannot store more than one cookie per domain.',
+          'Because SHA-256 hashes expire immediately after rotation.',
+          'To automatically promote the user to an admin role.',
         ],
         correct: 0,
         explanation:
-          'While Node.js awaits async signing, another incoming request can run. Marking the handle spent and clearing family.current synchronously beforehand prevents two parallel requests from both minting replacement tokens.',
+          'Once a used token reappears, the server cannot tell which caller is the attacker and which is the victim. Revoking the entire family immediately shuts down the compromised session.',
+      },
+      {
+        question: 'Why is hashing an opaque 256-bit random refresh token with SHA-256 safe, even though hashing a user password with SHA-256 is unsafe?',
+        options: [
+          'Refresh tokens are never stored in databases.',
+          'SHA-256 automatically salts strings longer than 20 characters.',
+          'Cryptographically random 256-bit tokens have astronomically high entropy that cannot be brute-forced or found in dictionaries.',
+          'Refresh tokens are always shorter than 8 characters.',
+        ],
+        correct: 2,
+        explanation:
+          'Human passwords are short and predictable, so attackers guess billions per second. A 32-byte random token from `crypto.randomBytes(32)` has 2^256 possibilities, making guessing mathematically hopeless.',
       },
     ],
-    nextPreview:
-      'Knowing who the caller is (authentication) only solves half the puzzle. On Day 71, you will enforce roles, tenant ownership, and strict input validation to stop IDOR and query injection.',
     xray: 'http',
     xrayNote:
-      'Try switching identity to expired and sending a request in the HTTP x-ray, then toggle cookie and Include cookies to compare what the browser sends against what the server accepts.',
+      'Watch `POST /login` send `Set-Cookie: refreshToken=...; HttpOnly; SameSite=Strict; Path=/refresh`, while API routes carry only `Authorization: Bearer <short-lived-jwt>`.',
+    nextPreview:
+      'Day 71 moves past proving who a user is (`401`) to deciding what they are allowed to do (`403` vs `404`), stopping IDOR, NoSQL/SQL injection, XSS, and reviewing the OWASP Top 10.',
   },
   {
     day: 71,
-    title: 'Authorization, roles, ownership & preventing IDOR',
+    title: 'Authorization, Roles, Ownership & Common Web Vulnerabilities',
     kind: 'Concept',
-    topics: ['401 vs 403 status codes', 'RBAC roles', 'Tenant ownership & IDOR', 'Zod input validation'],
-    minutes: 26,
+    topics: [
+      '401 vs 403 vs 404 access decisions',
+      'RBAC role checks and tenant ownership (IDOR)',
+      'NoSQL operator injection and SQL parameterization',
+      'XSS and CSRF review',
+      'OWASP Top 10 overview for beginners',
+    ],
+    minutes: 32,
     overview:
-      "A valid login cookie tells your server who is calling—never what they may touch. One of the most common real-world web vulnerabilities happens when an authenticated user swaps a document ID and reads another team's data. In this lesson, you will implement three independent security gates: authentication (401), role authorization (403), and tenant-scoped ownership with strict Zod validation (400 / 404).",
+      'Knowing *who* sent a request (authentication) is only half the story. The other half is deciding *what* they may read, edit, or delete (authorization)—and making sure untrusted input cannot trick your database or your users\' browsers. Today you will master `401` vs `403` vs `404`, lock down role and ownership checks to stop IDOR, block NoSQL and SQL injection, and map common beginner mistakes to the OWASP Top 10.',
     objectives: [
-      'Distinguish authentication (401 Unauthorized) from authorization (403 Forbidden).',
-      'Explain Insecure Direct Object Reference (IDOR) and prevent it with server-side tenant checks.',
-      'Return 404 for both missing and foreign-team records to avoid leaking record existence.',
-      'Reject non-scalar object, array, and extra-property query inputs using z.strictObject before database lookup.',
+      'Choose accurately between `401 Unauthorized`, `403 Forbidden`, and `404 Not Found` on protected resources.',
+      'Implement RBAC role middleware and tenant-scoped database queries to prevent Insecure Direct Object References (IDOR).',
+      'Stop NoSQL operator injection with strict Zod scalar validation and prevent SQL injection with parameterized queries.',
+      'Summarize XSS, CSRF, and the OWASP Top 10 (2021) risks in practical full-stack terms.',
     ],
     prerequisites:
-      'Day 70 (identity verification concepts), Express middleware, and basic JSON request handling.',
+      'Day 70 authentication middleware (`req.user`), plus Phase 4 Zod, Mongoose/MongoDB, and parameterized SQL basics.',
     sections: [
       {
-        heading: 'Three independent gates: identity, role, and scope',
+        heading: 'Authentication (`401`) vs Authorization (`403`) vs Hiding (`404`)',
         body: [
-          "Security bugs multiply when developers collapse every check into a single 'is logged in' middleware. Every protected endpoint actually has to answer three separate questions in order.",
-          "First, authentication asks: Who are you? If no verified identity exists, stop immediately with 401 Unauthorized. Second, role-based access control (RBAC) asks: May your role perform this action? If a 'reader' tries to delete a document, stop with 403 Forbidden.",
-          "Third, resource ownership (or tenant scoping) asks: Does this specific record belong to your team? Even an 'editor' on Team 1 must never read or delete Team 2's document. Passing the role gate does not bypass the ownership gate.",
+          'HTTP status codes become crystal clear when you picture a building. **`401 Unauthorized`** (really *unauthenticated*) means: "I do not know who you are—show me a valid badge at the front door." **`403 Forbidden`** means: "I know exactly who you are, and your badge does not open this door" (for example, a member trying to access `DELETE /api/admin/users/99`).',
+          'When should you return **`404 Not Found`** instead of `403`? When confirming that a record *exists* would leak private information to another user or organization. Suppose Maya guesses invoice ID `inv_8821` belonging to a rival company. Returning `403` tells Maya, "Yep, that invoice exists, it just isn\'t yours!" Returning `404` keeps both nonexistent records and other tenants\' records completely indistinguishable.',
+          'Never enforce authorization only by hiding a button in React. An attacker does not click your React button—they send `DELETE /api/projects/42` straight to Express with `curl`. Every permission rule must run on the server on every single request.',
         ],
         table: {
-          columns: ['Question', 'Gate type', 'HTTP status on failure', 'Example in lab'],
+          columns: ['Status', 'Meaning', 'Example', 'Why'],
           rows: [
-            ['Who is calling?', 'Authentication', '401 Unauthorized', 'No matching actor found'],
-            ['Are inputs valid?', 'Schema validation', '400 Bad Request', '{ id: ["a"] } or extra team key'],
-            ['May this role do this?', 'Role (RBAC)', '403 Forbidden', 'reader calls DELETE /documents/a'],
-            ['Is this record in scope?', 'Ownership / tenant', '404 Not Found', 'ari (team 1) accesses doc b (team 2)'],
+            ['`401`', 'Not signed in', 'Missing or expired `Bearer` token', 'Ask client to authenticate or refresh'],
+            ['`403`', 'Signed in, wrong role/action', 'Member calls `POST /api/org/billing`', 'Route exists for their org, role lacks permission'],
+            ['`404`', 'Absent or belongs to another tenant', 'User A asks for User B\'s note ID', 'Prevents leaking whether the record exists'],
+          ],
+        },
+        code: {
+          label: 'require-role.js',
+          language: 'js',
+          source: [
+            'export function requireRole(...allowedRoles) {',
+            '  return (req, res, next) => {',
+            '    if (!req.user) {',
+            '      return res.status(401).json({ error: \'Authentication required\' })',
+            '    }',
+            '    if (!allowedRoles.includes(req.user.role)) {',
+            '      return res.status(403).json({ error: \'Insufficient permissions\' })',
+            '    }',
+            '    return next()',
+            '  }',
+            '}',
+            '',
+            '// Usage: router.delete(\'/users/:id\', requireAuth, requireRole(\'admin\'), deleteUser)',
+          ].join('\n'),
+          explanation:
+            'Always place `requireAuth` before `requireRole`. Checking the role on a server-verified `req.user` guarantees nobody can spoof `{ role: "admin" }` inside the request body.',
+        },
+      },
+      {
+        heading: 'RBAC, Tenant Ownership, and Stopping IDOR',
+        body: [
+          'RBAC (Role-Based Access Control) answers "Can a `member`, `editor`, or `admin` perform this kind of action?" Ownership and tenant checks answer "Does *this specific record* belong to *this user\'s workspace*?" Forgetting that second check creates the #1 API bug on the web: **IDOR (Insecure Direct Object Reference)**—changing `/api/notes/101` to `/api/notes/102` and casually reading a stranger\'s data.',
+          'The cleanest defense is to put the tenant or owner filter **directly inside the database query** instead of fetching by ID first and hoping you remember an `if` statement afterward. Querying `{ _id: projectId, orgId: req.user.orgId }` means MongoDB never even loads another company\'s document into Node\'s memory—and returning `404` when nothing matches hides cross-tenant IDs automatically.',
+          'Also guard against **mass assignment**: never pass raw `req.body` straight into `create()` or `updateOne()`. An attacker can sneak `role: "admin"` or `orgId: "other-org"` inside an otherwise normal profile update JSON object. Always pick allowed fields explicitly through a Zod schema.',
+        ],
+        code: {
+          label: 'scoped-queries.js',
+          language: 'js',
+          source: [
+            '// Safe: orgId comes from the verified token, never req.params or req.body',
+            'export async function getInvoice(InvoiceModel, req, res) {',
+            '  const { invoiceId } = req.params',
+            '  const invoice = await InvoiceModel.findOne({',
+            '    _id: invoiceId,',
+            '    orgId: req.user.orgId,',
+            '  }).lean()',
+            '',
+            '  if (!invoice) {',
+            '    // Returns 404 for both missing IDs and other orgs\' IDs',
+            '    return res.status(404).json({ error: \'Invoice not found\' })',
+            '  }',
+            '  return res.json(invoice)',
+            '}',
+          ].join('\n'),
+          explanation:
+            'In multi-tenant apps, scoping every read, update, and delete by `orgId: req.user.orgId` makes IDOR much harder to introduce by accident.',
+        },
+      },
+      {
+        heading: 'NoSQL Operator Injection & SQL Injection Reminder',
+        body: [
+          'In MongoDB/Mongoose, query operators like `$ne` (not equal), `$gt` (greater than), or `$regex` are just plain JavaScript objects. If a login route blindly passes `req.body.email` and `req.body.password` into `User.findOne({ email, password })`, an attacker sending JSON `{ "email": { "$ne": "" }, "password": { "$ne": "" } }` asks MongoDB for the *first user whose fields are not empty*—completely bypassing the filter!',
+          'That attack is **NoSQL operator injection**. Your primary defense is strict input validation with Zod: declaring `z.string().email()` immediately rejects any object, array, or nested `$ne` operator with a `400` before it ever reaches the database layer. Combine that with explicit object construction instead of passing `req.query` or `req.body` directly into `.find()`.',
+          'For relational databases (PostgreSQL, MySQL, SQLite), the twin vulnerability is **SQL injection**: gluing user strings into SQL text with `+` or template literals lets input like `\' OR 1=1 --` rewrite the query\'s logic. Parameterized placeholders (`$1`, `$2` in `pg`, or `?` in SQLite/MySQL) keep SQL structure strictly separate from user data values.',
+        ],
+        code: {
+          label: 'injection-defenses.js',
+          language: 'js',
+          source: [
+            'import { z } from \'zod\'',
+            '',
+            '// 1. MongoDB: reject non-scalar objects like { "$ne": "" } before querying',
+            'const lookupSchema = z.object({',
+            '  email: z.string().trim().toLowerCase().email(),',
+            '})',
+            '',
+            'export async function safeMongoLookup(UserModel, rawInput) {',
+            '  const parsed = lookupSchema.safeParse(rawInput)',
+            '  if (!parsed.success) return { error: \'Email must be a valid string\' }',
+            '  return UserModel.findOne({ email: parsed.data.email }).select(\'name email role\')',
+            '}',
+            '',
+            '// 2. PostgreSQL: always pass user values separately via placeholders ($1, $2)',
+            'export async function safeSqlNote(pool, orgId, noteId) {',
+            '  const result = await pool.query(',
+            '    \'SELECT id, title, body FROM notes WHERE org_id = $1 AND id = $2\',',
+            '    [orgId, noteId]',
+            '  )',
+            '  return result.rows[0] ?? null',
+            '}',
+          ].join('\n'),
+          explanation:
+            'Zod guarantees scalar types for MongoDB (stopping operator objects), while parameterized SQL guarantees the database engine never parses user input as SQL commands.',
+        },
+      },
+      {
+        heading: 'XSS, CSRF Review & the OWASP Top 10 Map',
+        body: [
+          '**Cross-Site Scripting (XSS)** happens when untrusted text executes as JavaScript inside another user\'s browser—letting attackers steal memory tokens, act as the victim, or deface the page. React automatically escapes strings inside `{comment.text}`, so stick to normal JSX, avoid `dangerouslySetInnerHTML`, validate user-supplied link URLs so `javascript:alert(1)` never lands in an `href`, and add a Content-Security-Policy header (Day 72).',
+          '**CSRF (Cross-Site Request Forgery)** tricks a logged-in user\'s browser into sending an unwanted cookie-authenticated request from another tab. Using `SameSite=Strict` (or `Lax` where cross-site links must work), checking `Origin` on state-changing cookie routes, and sending Bearer access tokens manually shut down classic CSRF.',
+          'The **OWASP Top 10 (2021)** organizes the web\'s most common severe bugs into one checklist you can keep beside every pull request. Notice how everything in Phase 5 maps straight onto real items in that list rather than abstract theory.',
+        ],
+        table: {
+          columns: ['OWASP Category (2021)', 'What it means in plain English', 'Your primary defense'],
+          rows: [
+            ['A01 Broken Access Control', 'Reading/editing someone else\'s data (IDOR)', 'Server `requireRole` + `orgId` query scoping'],
+            ['A02 Cryptographic Failures', 'Weak password storage or plain HTTP', 'Argon2id/bcrypt + HTTPS/TLS + secret env vars'],
+            ['A03 Injection', 'Data turns into SQL/NoSQL/HTML commands', 'Parameterized SQL, Zod scalars, escaped JSX'],
+            ['A04 Insecure Design', 'Missing threat model or rate limits', 'Generic login errors, refresh rotation, limits'],
+            ['A05 Security Misconfiguration', 'Wildcard CORS, open DB ports, stack traces', 'Strict headers, allowlist CORS, prod env check'],
+            ['A06 Vulnerable Components', 'Outdated packages with known CVEs', '`npm audit`, lockfiles, regular updates'],
+            ['A07 Auth Failures', 'Weak passwords, endless sessions, no reuse check', 'Strong hashing, short JWTs, rotation'],
+            ['A08 Integrity Failures', 'Tampered CI builds or untrusted deserialization', 'Pinned `npm ci`, verified signatures'],
+            ['A09 Logging Failures', 'No audit trail—or logging passwords by mistake', 'Structured redacted logs (Day 76)'],
+            ['A10 SSRF', 'Server blindly fetches attacker-chosen URLs', 'Allowlist outbound hosts, block private IPs'],
           ],
         },
       },
-      {
-        heading: 'What IDOR is—and why 404 beats 403 for foreign records',
-        body: [
-          "Insecure Direct Object Reference (IDOR) occurs when an endpoint looks up a record directly using a caller-supplied identifier—like { id: req.body.id } or /documents/:id—without checking whether the authenticated user belongs to that record's team or owns it.",
-          "Using unguessable UUIDs slows down casual scraping, but it never replaces an authorization check; IDs routinely appear in URLs, support tickets, logs, or shared links. Always attach the trusted server-side scope (such as team: req.actor.team) directly to every read, update, and delete predicate.",
-          "Notice what to return when a user in Team 1 asks for Team 2's document: return 404 Not Found—the exact same response as a document that does not exist. Returning 403 would confirm to an attacker that the foreign record ID is real (an existence oracle), leaking metadata across tenants.",
-        ],
-        code: {
-          label: 'Scoping reads and deletes by trusted team',
-          language: 'js',
-          source: `// Read: query combines validated id + server-derived team
-const doc = find(docs, { id: input.data.id, team: req.actor.team }).next()
-if (!doc) return res.sendStatus(404)
-
-// Delete: check role first, then match BOTH id and team
-if (req.actor.role !== 'editor') return res.sendStatus(403)
-const i = docs.findIndex(d => d.id === req.params.id && d.team === req.actor.team)
-if (i < 0) return res.sendStatus(404)`,
-          explanation:
-            'Because both missing and cross-team lookups fail the combined predicate, foreign records behave identically to missing ones and no failed request mutates docs.',
-        },
-      },
-      {
-        heading: 'Blocking non-scalar inputs with Zod strictObject',
-        body: [
-          "In document databases and query libraries like mingo (which mimics MongoDB query syntax), passing an unvalidated object or array inside a filter predicate is dangerous. A caller sending { id: { $ne: '' } } or { id: ['a', 'b'] } can alter query logic—a class of bug known as NoSQL operator injection.",
-          "Likewise, if an endpoint copies req.body directly or allows extra keys like { id: 'a', team: 2 }, a caller might try to override server-controlled fields (mass assignment). You want a strict scalar contract: only an object containing exactly one key, id, whose value is a non-empty string.",
-          "Zod's z.strictObject({ id: z.string().min(1) }).safeParse(req.body) solves both problems in one line. It rejects nested objects like { id: { value: 'a' } }, arrays like { id: ['a'] }, empty strings, and unexpected properties like { id: 'a', team: 1 }—returning 400 before the database predicate ever runs.",
-        ],
-        code: {
-          label: 'Testing strict Zod validation against bad payloads',
-          language: 'js',
-          source: `import { z } from 'zod'
-
-const readSchema = z.strictObject({ id: z.string().min(1) })
-
-const samples = [
-  { id: 'a' },
-  { id: { value: 'a' } },
-  { id: ['a'] },
-  { id: 'a', team: 1 },
-]
-
-for (const body of samples) {
-  const result = readSchema.safeParse(body)
-  console.log(JSON.stringify(body), '->', result.success)
-}`,
-          explanation:
-            'Unlike z.object() (which silently strips unknown keys by default), z.strictObject() actively rejects unexpected fields like team: 1 with a validation failure.',
-          output: `{"id":"a"} -> true
-{"id":{"value":"a"}} -> false
-{"id":["a"]} -> false
-{"id":"a","team":1} -> false`,
-        },
-      },
-      {
-        heading: 'Classroom fixture vs. production identity',
-        body: [
-          "In the lab below, req.actor is resolved from an x-demo-user header pointing to a fictional Map of users: lee (team 1, reader), ari (team 1, editor), and bo (team 2, editor). That fixture lets you switch actors quickly while testing routes.",
-          "In a real deployment, NEVER trust a caller-supplied identity or team header such as x-demo-user or x-team-id. Derive user id, role, and tenant exclusively from a verified server session or signed token (Days 69–70), and apply row-level tenant checks across every endpoint, background job, and export query.",
-        ],
-        points: [
-          'Gate order matters: require req.actor (401) before running role checks (403) or data lookups (404).',
-          'Never trust client-provided team, role, or ownerId fields during reads, updates, or deletes.',
-          'Validate both path/query params and JSON bodies to ensure IDs are scalars before building database queries.',
-        ],
-      },
     ],
     workedExample: {
-      title: 'Enforce authentication, RBAC, ownership, and scalar input checks',
+      title: 'Hardening a Vulnerable Project Update Endpoint',
       scenario:
-        "An audit finds that POST /documents/read accepts arbitrary JSON objects and returns any team's document, while DELETE /documents/:id deletes any document regardless of identity, role, or team. Patch both routes without breaking legitimate reads or deletes.",
+        'A teammate wrote `PATCH /api/projects/:id` that loads any project by ID, spreads `req.body` directly into Mongoose, and lets any signed-in user rename another organization\'s project or pass `{ "$set": ... }` objects.',
       steps: [
         {
-          label: 'Require a known identity on every route',
+          label: 'Require authentication and verify role',
           detail:
-            'Stop unknown callers in the middleware immediately with 401 so unauthenticated traffic never reaches route handlers.',
-          code: `app.use((req, res, next) => {
-  req.actor = users.get(req.get('x-demo-user'))
-  if (!req.actor) return res.sendStatus(401)
-  next()
-})`,
+            'Attach `requireAuth` and `requireRole(\'owner\', \'editor\')` so anonymous requests get `401` and read-only viewers get `403`.',
+        },
+        {
+          label: 'Whitelist scalar fields with Zod',
+          detail:
+            'Only allow `title` and optional `summary` strings—blocking mass assignment (`orgId`, `ownerId`) and object-based NoSQL operators.',
+          code: [
+            'const patchProjectSchema = z.object({',
+            '  title: z.string().trim().min(1).max(100).optional(),',
+            '  summary: z.string().trim().max(500).optional(),',
+            '}).strict()',
+          ].join('\n'),
           language: 'js',
         },
         {
-          label: 'Validate strictly with Zod before querying mingo',
+          label: 'Scope the update by both `_id` and `req.user.orgId`',
           detail:
-            'Accept only { id: non-empty string } with no extra properties; return 400 on failure.',
-          code: `const input = z.strictObject({ id: z.string().min(1) }).safeParse(req.body)
-if (!input.success) return res.sendStatus(400)`,
-          language: 'js',
-        },
-        {
-          label: 'Add server-derived team scope to reads',
-          detail:
-            'Combine the validated scalar id with req.actor.team inside the query predicate; missing or foreign documents return 404.',
-          code: `const doc = find(docs, { id: input.data.id, team: req.actor.team }).next()
-if (!doc) return res.sendStatus(404)
-res.json(doc)`,
-          language: 'js',
-        },
-        {
-          label: 'Enforce editor role and team scope on delete',
-          detail:
-            'Block readers with 403 first, then locate the target matching both id and actor team so editors cannot delete another team\'s records.',
-          code: `if (req.actor.role !== 'editor') return res.sendStatus(403)
-const i = docs.findIndex(d => d.id === req.params.id && d.team === req.actor.team)
-if (i < 0) return res.sendStatus(404)
-docs.splice(i, 1)
-res.status(204).end()`,
-          language: 'js',
+            'Validate `id` shape first, update only validated fields inside `{ $set: parsed.data }`, and return `404` if no matching document exists in that org.',
         },
       ],
       solution: {
-        label: 'Hardened documents service',
+        label: 'safe-project-patch.js',
         language: 'js',
-        source: `import express from 'express'
-import { find } from 'mingo'
-import { z } from 'zod'
-
-const app = express()
-app.use(express.json())
-
-// Fictional test fixtures only — derive from verified sessions in production.
-const users = new Map([
-  ['lee', { team: 1, role: 'reader' }],
-  ['ari', { team: 1, role: 'editor' }],
-  ['bo', { team: 2, role: 'editor' }],
-])
-export const docs = [{ id: 'a', team: 1 }, { id: 'b', team: 2 }]
-
-app.use((req, res, next) => {
-  req.actor = users.get(req.get('x-demo-user'))
-  if (!req.actor) return res.sendStatus(401)
-  next()
-})
-
-app.post('/documents/read', (req, res) => {
-  const input = z.strictObject({ id: z.string().min(1) }).safeParse(req.body)
-  if (!input.success) return res.sendStatus(400)
-  const doc = find(docs, { id: input.data.id, team: req.actor.team }).next()
-  if (!doc) return res.sendStatus(404)
-  res.json(doc)
-})
-
-app.delete('/documents/:id', (req, res) => {
-  if (req.actor.role !== 'editor') return res.sendStatus(403)
-  const i = docs.findIndex(d =>
-    d.id === req.params.id && d.team === req.actor.team
-  )
-  if (i < 0) return res.sendStatus(404)
-  docs.splice(i, 1)
-  res.status(204).end()
-})
-
-export default app`,
+        source: [
+          'import express from \'express\'',
+          'import { z } from \'zod\'',
+          'import { requireAuth } from \'./session-middleware.js\'',
+          'import { requireRole } from \'./require-role.js\'',
+          '',
+          'const router = express.Router()',
+          'const objectIdSchema = z.string().regex(/^[0-9a-fA-F]{24}$/)',
+          'const patchProjectSchema = z.object({',
+          '  title: z.string().trim().min(1).max(100).optional(),',
+          '  summary: z.string().trim().max(500).optional(),',
+          '}).strict()',
+          '',
+          'export function createProjectRouter(ProjectModel) {',
+          '  router.patch(\'/projects/:id\', requireAuth, requireRole(\'owner\', \'editor\'), async (req, res) => {',
+          '    const idCheck = objectIdSchema.safeParse(req.params.id)',
+          '    if (!idCheck.success) return res.status(404).json({ error: \'Project not found\' })',
+          '',
+          '    const bodyCheck = patchProjectSchema.safeParse(req.body)',
+          '    if (!bodyCheck.success) return res.status(400).json({ error: \'Invalid update fields\' })',
+          '',
+          '    const updated = await ProjectModel.findOneAndUpdate(',
+          '      { _id: idCheck.data, orgId: req.user.orgId },',
+          '      { $set: bodyCheck.data },',
+          '      { new: true, runValidators: true }',
+          '    ).select(\'title summary updatedAt\')',
+          '',
+          '    if (!updated) return res.status(404).json({ error: \'Project not found\' })',
+          '    return res.json(updated)',
+          '  })',
+          '',
+          '  return router',
+          '}',
+        ].join('\n'),
       },
       result:
-        'Unidentified calls return 401; malformed or extra-field payloads return 400; lee sees only doc a and gets 404 on doc b and missing; lee gets 403 on DELETE; ari gets 404 deleting doc b and 204 deleting doc a, leaving Team 2 untouched.',
+        'Unauthenticated callers receive `401`, viewers receive `403`, extra keys like `orgId` or operator objects receive `400`, and valid editors trying to touch another organization\'s ID receive `404`.',
     },
     mistakes: [
       {
-        title: 'Checking role without checking resource ownership',
-        why: 'Allowing any editor to delete any document id creates a cross-tenant IDOR hole across teams.',
-        wrong: `if (req.actor.role !== 'editor') return res.sendStatus(403)
-const i = docs.findIndex(d => d.id === req.params.id)`,
-        right: `if (req.actor.role !== 'editor') return res.sendStatus(403)
-const i = docs.findIndex(d =>
-  d.id === req.params.id && d.team === req.actor.team
-)`,
+        title: 'Passing req.query or req.body straight into MongoDB find()',
+        why: 'Query parsers and JSON let attackers send nested operator objects like `?status[$ne]=archived` or `{ "email": { "$gt": "" } }`.',
         language: 'js',
-        fix: 'Pair every RBAC role check with a server-side tenant or ownership filter.',
+        wrong: 'const users = await User.find(req.query)',
+        right: 'const status = z.enum([\'active\', \'archived\']).parse(req.query.status)\nconst users = await User.find({ orgId: req.user.orgId, status })',
+        fix: 'Validate every input as a strict scalar type with Zod and construct query filter objects manually.',
       },
       {
-        title: 'Passing unvalidated req.body fields into query predicates',
-        why: 'An attacker can submit objects, arrays, or query operators instead of a scalar string, manipulating the filter.',
-        wrong: `const doc = find(docs, { id: req.body.id, team: req.actor.team }).next()`,
-        right: `const input = z.strictObject({ id: z.string().min(1) }).safeParse(req.body)
-if (!input.success) return res.sendStatus(400)
-const doc = find(docs, { id: input.data.id, team: req.actor.team }).next()`,
-        language: 'js',
-        fix: 'Parse input with z.strictObject before passing values to any database or filter helper.',
+        title: 'Checking ownership only on the frontend',
+        why: 'Hiding buttons stops curious users, not attackers sending direct `curl` or `fetch` requests.',
+        language: 'jsx',
+        wrong: '{user.role === \'admin\' && <button onClick={deleteAll}>Delete</button>}',
+        right: 'router.delete(\'/org/projects\', requireAuth, requireRole(\'admin\'), handler)',
+        fix: 'Keep conditional UI for UX, and always enforce role and ownership checks on the server.',
       },
       {
-        title: 'Returning 403 when a foreign-team document exists',
-        why: 'Returning 403 for foreign records and 404 for absent records tells attackers which document IDs exist in other teams.',
-        wrong: `const doc = find(docs, { id: input.data.id }).next()
-if (!doc) return res.sendStatus(404)
-if (doc.team !== req.actor.team) return res.sendStatus(403)`,
-        right: `const doc = find(docs, { id: input.data.id, team: req.actor.team }).next()
-if (!doc) return res.sendStatus(404)`,
+        title: 'Interpolating user input into SQL strings',
+        why: 'String interpolation lets quotes and SQL keywords escape data context and execute arbitrary queries.',
         language: 'js',
-        fix: 'Include the tenant filter directly in the query and return 404 for both missing and foreign records.',
+        wrong: 'pool.query(`SELECT * FROM users WHERE email = \'${email}\'`)',
+        right: 'pool.query(\'SELECT id, name FROM users WHERE email = $1\', [email])',
+        fix: 'Use parameterized query placeholders for every user-supplied value.',
       },
     ],
     recap: [
-      'Separate three distinct gates: authentication (401), action/role RBAC (403), and resource ownership (404).',
-      'IDOR happens whenever access trusts a supplied record ID without verifying server-derived ownership or team scope.',
-      'Return 404 for both missing and cross-tenant documents to avoid leaking whether foreign IDs exist.',
-      'Use z.strictObject to enforce scalar ID types and block extra caller-supplied fields before querying.',
-      'Never trust caller-chosen identity or tenant headers in production; x-demo-user is a classroom fixture only.',
+      'Use `401` when the caller is unauthenticated, `403` when they lack role permission, and `404` when hiding another tenant\'s record.',
+      'Prevent IDOR by scoping every DB query by `req.user.orgId` or `req.user.id`, and use `.strict()` Zod schemas to stop mass assignment.',
+      'Block NoSQL operator injection with strict Zod scalar validation and SQL injection with parameterized queries.',
+      'Keep React\'s automatic escaping intact, reject `javascript:` URLs, and apply `SameSite` + `Origin` checks against CSRF.',
+      'Treat the OWASP Top 10 as a practical code-review checklist for every PR.',
     ],
     tasks: [
       {
-        title: 'Write a cross-tenant permission matrix test',
+        title: 'Test a Zod scalar guard against NoSQL injection payloads',
         prompt:
-          'Exercise POST /documents/read and DELETE /documents/:id across unknown caller, lee (team 1 reader), ari (team 1 editor), and bo (team 2 editor) to confirm every gate returns its exact status code.',
+          'Write a quick validation check proving your schema rejects `{ "$ne": "" }`, arrays, and extra fields like `{ "role": "admin" }`, while accepting normal strings.',
         steps: [
-          'Verify missing x-demo-user returns 401 on both routes.',
-          "Verify lee reading 'a' returns 200, reading 'b' returns 404, and reading 'missing' returns 404.",
-          "Verify lee deleting 'a' returns 403 and ari deleting 'b' returns 404.",
-          "Verify ari deleting 'a' returns 204 and docs still contains { id: 'b', team: 2 }.",
+          'Define a `.strict()` Zod object schema for `{ email, name }`.',
+          'Feed it a valid sample `{ email: \'maya@example.test\', name: \'Maya\' }` and confirm `success === true`.',
+          'Feed it `{ email: { $ne: \'\' }, name: \'Maya\' }` and `{ email: \'maya@example.test\', name: \'Maya\', role: \'admin\' }`.',
+          'Verify both malicious payloads return `success === false`.',
         ],
         expected:
-          'Every check matches [401, 200, 404, 404, 403, 404, 204] with Team 2 data intact.',
+          'Valid scalar input passes while both the `$ne` operator object and the mass-assignment `role` key are rejected before touching any database.',
         reference: {
-          label: 'Permission matrix assertions',
+          label: 'zod-injection-check.mjs',
           language: 'js',
-          source: `const read = (user, id) =>
-  http('POST', '/documents/read', { id }, user ? { 'x-demo-user': user } : {})
-const del = (user, id) =>
-  http('DELETE', '/documents/' + id, undefined, user ? { 'x-demo-user': user } : {})
-
-const statuses = [
-  (await read(null, 'a')).status,
-  (await read('lee', 'a')).status,
-  (await read('lee', 'b')).status,
-  (await read('lee', 'missing')).status,
-  (await del('lee', 'a')).status,
-  (await del('ari', 'b')).status,
-  (await del('ari', 'a')).status,
-]
-console.log(statuses, docs)`,
-          note: 'Always run destructive delete checks last or reset fixtures between test cases.',
-        },
-      },
-      {
-        title: 'Add a scalar check to malformed read payloads',
-        prompt:
-          'Send three invalid bodies—nested object, array, and extra team field—as lee and verify every single one returns 400 before touching docs.',
-        steps: [
-          "Prepare [{ id: { value: 'a' } }, { id: ['a'] }, { id: 'a', team: 1 }].",
-          "Send POST /documents/read for each body with { 'x-demo-user': 'lee' }.",
-          'Confirm every response has HTTP status 400.',
-        ],
-        expected: 'All three malformed requests fail early with 400 Bad Request.',
-        reference: {
-          label: 'Malformed payload test loop',
-          language: 'js',
-          source: `const badBodies = [
-  { id: { value: 'a' } },
-  { id: ['a'] },
-  { id: 'a', team: 1 },
-]
-for (const body of badBodies) {
-  const res = await http('POST', '/documents/read', body, { 'x-demo-user': 'lee' })
-  console.log(body, '->', res.status)
-}`,
-          note: 'Validate path parameters like :id with Zod too if your production database requires numeric or UUID IDs.',
+          source: [
+            'import assert from \'node:assert/strict\'',
+            'import { z } from \'zod\'',
+            '',
+            'const profileSchema = z.object({',
+            '  email: z.string().trim().toLowerCase().email(),',
+            '  name: z.string().trim().min(1).max(60),',
+            '}).strict()',
+            '',
+            'assert.equal(profileSchema.safeParse({ email: \'maya@example.test\', name: \'Maya\' }).success, true)',
+            'assert.equal(profileSchema.safeParse({ email: { $ne: \'\' }, name: \'Maya\' }).success, false)',
+            'assert.equal(profileSchema.safeParse({ email: \'maya@example.test\', name: \'Maya\', role: \'admin\' }).success, false)',
+            'console.log(\'All injection & mass-assignment payloads blocked!\')',
+          ].join('\n'),
+          note: 'Notice `.strict()` rejects unknown keys instead of silently stripping them—great for catching bugs and suspicious payloads early.',
         },
       },
     ],
     questions: [
       {
-        question: 'Does a valid signed-in identity guarantee permission to read any document ID?',
-        options: [
-          'Yes—once authenticated, a user can access every document in the app',
-          'No—the server must separately verify role permissions and resource ownership/scope',
-          'Yes—as long as the document ID is a long random UUID',
-          'Only for POST requests; GET requests require extra checks',
-        ],
-        correct: 1,
-        explanation:
-          'Authentication proves who the caller is, not what they may access. Role checks decide allowed actions, and ownership/tenant checks decide which specific records belong in scope.',
-      },
-      {
-        question: 'Why return 404 instead of 403 when Team 1 requests Team 2\'s document?',
-        options: [
-          '403 is only valid for unauthenticated requests with no cookie',
-          'Browsers refuse to parse JSON alongside a 403 status',
-          'Returning 404 for both foreign and missing IDs avoids confirming that another team\'s record exists',
-          'Express automatically retries 403 requests three times',
-        ],
+        question: 'User A (org `alpha`) requests `GET /api/docs/doc_99`, which exists inside org `beta`. Which status code avoids leaking whether `doc_99` exists?',
+        options: ['200 OK with empty array', '401 Unauthorized', '404 Not Found', '500 Internal Server Error'],
         correct: 2,
         explanation:
-          'If missing IDs return 404 while foreign IDs return 403, attackers can enumerate valid record IDs owned by other tenants. Returning 404 hides existence.',
+          'Querying `{ _id: "doc_99", orgId: "alpha" }` finds nothing and returns `404 Not Found`, making another tenant\'s document indistinguishable from a nonexistent ID.',
       },
       {
-        question: 'Why is z.strictObject({ id: z.string().min(1) }) safer than z.object({ id: z.any() }) here?',
+        question: 'An attacker sends `POST /api/login` with JSON `{ "email": { "$ne": "" }, "password": { "$ne": "" } }`. What stops this NoSQL operator injection before it hits MongoDB?',
         options: [
-          'It ensures id is a non-empty scalar string and actively rejects unexpected fields like team',
-          'It encrypts the request body automatically inside Express',
-          'It converts arrays of IDs into comma-separated strings for mingo',
-          'It authenticates the x-demo-user header against the database',
-        ],
-        correct: 0,
-        explanation:
-          'z.strictObject rejects nested query-operator objects, arrays, empty strings, and unexpected caller-supplied keys like team: 1 before the query library ever runs.',
-      },
-    ],
-    nextPreview:
-      'On Day 72, you will cross the browser boundary and learn how origins, CORS allowlists, Vary: Origin, and cookie-free OPTIONS preflights interact with authentication.',
-    xray: 'http',
-    xrayNote:
-      'In the HTTP x-ray, send a POST as reader and then as editor. Notice how the role gate and the resource ownership gate answer two independent questions.',
-  },
-  {
-    day: 72,
-    title: 'CORS, origins & preflight requests',
-    kind: 'Concept',
-    topics: ['Same-origin policy', 'Origins & CORS headers', 'OPTIONS preflight', 'Allowlists & credentials'],
-    minutes: 25,
-    overview:
-      "When a frontend at https://studio.local calls an API on another host or port, browsers enforce strict cross-origin rules before letting JavaScript read the response. Misconfigured APIs either break legitimate apps by demanding cookies on OPTIONS preflights or open huge holes with Access-Control-Allow-Origin: *. In this lesson, you will separate CORS capability checks from session authentication properly.",
-    objectives: [
-      'Define an origin precisely (scheme + host + port) and explain the same-origin policy.',
-      'Handle OPTIONS preflight requests with 204 before session checks without leaking allow headers to foreign origins.',
-      'Combine exact origin allowlists, Access-Control-Allow-Credentials, and Vary: Origin safely.',
-      'Explain why CORS is a browser reading rule and NOT authentication or CSRF defense.',
-    ],
-    prerequisites:
-      'Days 70–71 (session cookies and authentication gates) plus familiarity with HTTP methods and headers.',
-    sections: [
-      {
-        heading: 'Origins and the same-origin policy',
-        body: [
-          "An origin is the exact triple of scheme, hostname, and port. Two URLs share the same origin only when all three match verbatim. http://studio.local and https://studio.local differ in scheme; https://studio.local and https://api.studio.local differ in host; https://studio.local:3000 and https://studio.local:4000 differ in port.",
-          "By default, browsers enforce the same-origin policy: JavaScript loaded from https://other.local cannot read HTTP responses returned by https://api.local. Cross-Origin Resource Sharing (CORS) is a set of response headers that lets a server explicitly relax that rule for specific, trusted origins.",
-          "Crucially, CORS is enforced by browsers—not by servers against curl, Python scripts, or attackers' servers. That is why CORS never replaces authentication (Day 70) or authorization (Day 71).",
-        ],
-        table: {
-          columns: ['Compared against https://studio.local', 'Same origin?', 'Reason'],
-          rows: [
-            ['https://studio.local/dashboard', 'Yes', 'Same scheme, host, and default port 443'],
-            ['http://studio.local/dashboard', 'No', 'Different scheme (http vs https)'],
-            ['https://other.local/dashboard', 'No', 'Different hostname'],
-            ['https://studio.local:8443/dashboard', 'No', 'Different port (8443 vs 443)'],
-          ],
-        },
-      },
-      {
-        heading: 'How OPTIONS preflight works under the hood',
-        body: [
-          "For non-simple cross-origin requests—such as a POST carrying Content-Type: application/json or custom headers—the browser sends a preliminary OPTIONS request called a preflight before sending the real request. It includes Origin and Access-Control-Request-Method.",
-          "Browsers deliberately omit cookies and Authorization headers from preflight OPTIONS requests. The preflight is only asking: 'May this origin send a POST with Content-Type here?' If your Express middleware checks session cookies first and returns 401 on OPTIONS, the browser aborts immediately and never sends the actual authenticated POST.",
-          "The clean solution is to split the two gates cleanly: inspect Origin and answer OPTIONS with 204 No Content and the allowed method/header headers BEFORE the session authentication check runs.",
-        ],
-        code: {
-          label: 'Raw preflight exchange on /settings',
-          language: 'text',
-          source: `--> OPTIONS /settings HTTP/1.1
-    Origin: https://studio.local
-    Access-Control-Request-Method: POST
-    Access-Control-Request-Headers: content-type
-    (note: no Cookie header is sent on preflight!)
-
-<-- HTTP/1.1 204 No Content
-    Vary: Origin
-    Access-Control-Allow-Origin: https://studio.local
-    Access-Control-Allow-Credentials: true
-    Access-Control-Allow-Methods: POST
-    Access-Control-Allow-Headers: Content-Type`,
-          explanation:
-            'After receiving 204 with matching headers, the browser proceeds to send the real POST /settings with credentials included.',
-        },
-      },
-      {
-        heading: 'Exact allowlists, credentials, and Vary: Origin',
-        body: [
-          "You might be tempted to set Access-Control-Allow-Origin: * to stop CORS errors. That wildcard breaks credentialed requests: browsers flatly forbid combining Access-Control-Allow-Origin: * with Access-Control-Allow-Credentials: true, because any website could otherwise read private logged-in responses.",
-          "Instead, compare the incoming Origin header against a strict allowlist (here, exactly https://studio.local). If an unrecognized origin arrives, return 403 and DO NOT emit any Access-Control-Allow-* header. If the origin matches, echo that exact origin string and set Access-Control-Allow-Credentials: true.",
-          "Always call res.vary('Origin') as well. That writes Vary: Origin, telling CDNs and shared proxy caches that the response headers differ depending on the caller's Origin. Without it, a cached response generated for https://studio.local could accidentally be served to https://other.local (or vice versa).",
-        ],
-        points: [
-          'Never reflect req.get("origin") blindly without validating it against an exact allowlist.',
-          'Never check string.includes("studio.local")—an attacker can register https://studio.local.evil.test.',
-          'Remember: requests with NO Origin header (like curl or server-to-server jobs) still hit the session check and return 401 without valid credentials.',
-        ],
-      },
-      {
-        heading: 'What CORS does not protect against',
-        body: [
-          "Because non-browser HTTP clients ignore CORS headers completely, an attacker using curl can send POST /settings without any Origin header. Your session authentication middleware must therefore stay mandatory on every actual state-changing route, whether Origin is present or absent.",
-          "Furthermore, CORS is not a complete CSRF defense for simple form posts or legacy browser quirks. Pair exact origin allowlists with SameSite cookies, CSRF tokens where needed, and server-side authorization. In this classroom lab, x-session: 'lab' stands in for verified server-side session state—never use a static header as authentication in production.",
-        ],
-      },
-    ],
-    workedExample: {
-      title: 'Separate CORS preflight from session authentication',
-      scenario:
-        "On /settings, a single middleware checks x-session first (causing browser preflight OPTIONS requests to fail with 401) and then sets Access-Control-Allow-Origin: *. Rewrite it so only https://studio.local receives credentialed CORS headers, OPTIONS succeeds with 204 without a session, and POST still requires x-session: 'lab'.",
-      steps: [
-        {
-          label: 'Always vary cache by Origin and reject foreign origins',
-          detail:
-            'Read Origin first, call res.vary("Origin"), and block any unexpected Origin with 403 before adding allow headers.',
-          code: `const origin = req.get('origin')
-res.vary('Origin')
-if (origin && origin !== 'https://studio.local') {
-  return res.sendStatus(403)
-}`,
-          language: 'js',
-        },
-        {
-          label: 'Reflect the exact allowed origin with credentials',
-          detail:
-            'Only emit allow headers when an approved Origin is present—never emit a wildcard alongside credentials.',
-          code: `if (origin) {
-  res.set('Access-Control-Allow-Origin', origin)
-  res.set('Access-Control-Allow-Credentials', 'true')
-}`,
-          language: 'js',
-        },
-        {
-          label: 'Answer OPTIONS preflight with 204 before auth',
-          detail:
-            'Expose only the required method (POST) and header (Content-Type), and end the response immediately with no body.',
-          code: `if (req.method === 'OPTIONS') {
-  res.set('Access-Control-Allow-Methods', 'POST')
-  res.set('Access-Control-Allow-Headers', 'Content-Type')
-  return res.status(204).end()
-}`,
-          language: 'js',
-        },
-        {
-          label: 'Keep session authentication mandatory on actual requests',
-          detail:
-            'After the preflight early return, enforce x-session === "lab" on every POST regardless of whether Origin is present.',
-          code: `if (req.get('x-session') !== 'lab') return res.sendStatus(401)
-next()`,
-          language: 'js',
-        },
-      ],
-      solution: {
-        label: 'Separated CORS and auth middleware',
-        language: 'js',
-        source: `import express from 'express'
-
-const app = express()
-const ALLOWED_ORIGIN = 'https://studio.local'
-
-app.use('/settings', (req, res, next) => {
-  const origin = req.get('origin')
-  res.vary('Origin')
-
-  if (origin && origin !== ALLOWED_ORIGIN) {
-    return res.sendStatus(403)
-  }
-  if (origin) {
-    res.set('Access-Control-Allow-Origin', origin)
-    res.set('Access-Control-Allow-Credentials', 'true')
-  }
-  if (req.method === 'OPTIONS') {
-    res.set('Access-Control-Allow-Methods', 'POST')
-    res.set('Access-Control-Allow-Headers', 'Content-Type')
-    return res.status(204).end()
-  }
-
-  // Classroom fixture stand-in for verified server-side session state.
-  if (req.get('x-session') !== 'lab') return res.sendStatus(401)
-  next()
-})
-
-app.post('/settings', (req, res) => res.json({ saved: true }))
-export default app`,
-      },
-      result:
-        'Allowed OPTIONS returns 204 with empty body and allow headers (no session needed); allowed POST with session returns 200 with exact ACAO, ACAC: true, and Vary: Origin; foreign origins get 403 with no allow header; unauthenticated POST returns 401 with or without Origin.',
-    },
-    mistakes: [
-      {
-        title: 'Using wildcard * with credentialed requests',
-        why: 'Browsers reject Access-Control-Allow-Origin: * whenever credentials (cookies or auth headers) are included.',
-        wrong: `res.set('Access-Control-Allow-Origin', '*')
-res.set('Access-Control-Allow-Credentials', 'true')`,
-        right: `res.vary('Origin')
-if (origin === 'https://studio.local') {
-  res.set('Access-Control-Allow-Origin', origin)
-  res.set('Access-Control-Allow-Credentials', 'true')
-}`,
-        language: 'js',
-        fix: 'Validate Origin against an exact allowlist and echo the matched origin value.',
-      },
-      {
-        title: 'Checking session cookies before handling OPTIONS',
-        why: 'Browser preflights omit cookies, so auth-first middleware blocks legitimate cross-origin requests with 401.',
-        wrong: `if (req.get('x-session') !== 'lab') return res.sendStatus(401)
-if (req.method === 'OPTIONS') return res.status(204).end()`,
-        right: `if (req.method === 'OPTIONS') {
-  res.set('Access-Control-Allow-Methods', 'POST')
-  res.set('Access-Control-Allow-Headers', 'Content-Type')
-  return res.status(204).end()
-}
-if (req.get('x-session') !== 'lab') return res.sendStatus(401)`,
-        language: 'js',
-        fix: 'Answer allowed preflight capability checks before session verification, while keeping actual methods protected.',
-      },
-      {
-        title: 'Forgetting Vary: Origin behind caches',
-        why: 'Without Vary: Origin, a proxy or CDN may cache an allowed-origin response and accidentally serve those headers to another origin.',
-        wrong: `res.set('Access-Control-Allow-Origin', origin)`,
-        right: `res.vary('Origin')
-res.set('Access-Control-Allow-Origin', origin)`,
-        language: 'js',
-        fix: 'Call res.vary("Origin") whenever response headers depend on the request Origin.',
-      },
-    ],
-    recap: [
-      'An origin is the exact combination of scheme, hostname, and port.',
-      'CORS preflight OPTIONS requests carry no cookies and ask capability permission; answer approved ones with 204 before auth.',
-      'Never pair Access-Control-Allow-Origin: * with credentials; echo only exact allowlisted origins.',
-      'Set Vary: Origin so shared caches never mix responses across different origins.',
-      'CORS is a browser reading policy, not authentication; keep session checks mandatory on actual requests with or without Origin.',
-    ],
-    tasks: [
-      {
-        title: 'Verify allowed and foreign preflight responses',
-        prompt:
-          'Send OPTIONS /settings with https://studio.local and again with https://other.local, inspecting status codes and raw headers.',
-        steps: [
-          "Send OPTIONS with origin: 'https://studio.local' and access-control-request-method: 'POST'.",
-          'Confirm status is 204, body is empty, Vary contains Origin, and Allow-Methods/Headers include POST and Content-Type.',
-          "Repeat with origin: 'https://other.local'.",
-          'Confirm status is 403 and Access-Control-Allow-Origin is absent.',
-        ],
-        expected:
-          'Allowed preflight succeeds with 204 and exact CORS headers; foreign origin receives 403 with no allow header.',
-        reference: {
-          label: 'Preflight verification check',
-          language: 'js',
-          source: `const good = await http('OPTIONS', '/settings', undefined, {
-  origin: 'https://studio.local',
-  'access-control-request-method': 'POST',
-})
-const bad = await http('OPTIONS', '/settings', undefined, {
-  origin: 'https://other.local',
-  'access-control-request-method': 'POST',
-})
-console.log({
-  goodStatus: good.status,
-  acao: good.headers['access-control-allow-origin'],
-  vary: good.headers.vary,
-  badStatus: bad.status,
-  badAcao: bad.headers['access-control-allow-origin'] ?? null,
-})`,
-          note: 'In production apps with multiple trusted frontends, check a Set of exact origins.',
-        },
-      },
-      {
-        title: 'Confirm CORS never substitutes for authentication',
-        prompt:
-          'Send POST /settings without x-session both with an allowed Origin header and with no Origin header, then repeat with x-session: lab.',
-        steps: [
-          'Send POST /settings with no headers and confirm status 401.',
-          "Send POST /settings with origin: 'https://studio.local' and no session; confirm 401.",
-          "Send POST /settings with origin: 'https://studio.local' and x-session: 'lab'; confirm 200 and { saved: true }.",
-        ],
-        expected:
-          'Unauthenticated POST fails with 401 in every case; authenticated POST succeeds with exact origin + credentials headers.',
-        reference: {
-          label: 'Auth independence check',
-          language: 'js',
-          source: `const noOrigin = await http('POST', '/settings', {})
-const noSession = await http('POST', '/settings', {}, {
-  origin: 'https://studio.local',
-})
-const ok = await http('POST', '/settings', {}, {
-  origin: 'https://studio.local',
-  'x-session': 'lab',
-})
-console.log([noOrigin.status, noSession.status, ok.status], ok.body)`,
-          note: 'Remember non-browser tools ignore CORS entirely—server-side auth must always hold.',
-        },
-      },
-    ],
-    questions: [
-      {
-        question: 'Should a credentialed cross-origin OPTIONS preflight require the user\'s session cookie?',
-        options: [
-          'Yes—every HTTP method on a protected path must reject missing cookies with 401',
-          'No—preflights omit cookies and only discover CORS permissions; authenticate the actual method separately',
-          'Yes—unless Access-Control-Allow-Origin is set to *',
-          'Only when Vary: Origin is missing from the response',
-        ],
-        correct: 1,
-        explanation:
-          'Browsers do not attach cookies to OPTIONS preflights. Demanding a session on preflight prevents the browser from ever sending the real authenticated POST request.',
-      },
-      {
-        question: 'Which URL shares the exact same origin as https://studio.local?',
-        options: [
-          'http://studio.local/settings',
-          'https://studio.local:8443/settings',
-          'https://api.studio.local/settings',
-          'https://studio.local/account/settings',
+          'Returning `204` instead of `200`.',
+          'Enabling `HttpOnly` on session cookies.',
+          'Running `npm run build` in production mode.',
+          'Validating `email` and `password` with strict Zod scalar schemas (`z.string()`) and rejecting objects.',
         ],
         correct: 3,
         explanation:
-          'An origin is scheme + host + port. Only https://studio.local/account/settings matches scheme (https), host (studio.local), and default port (443).',
+          'MongoDB interprets plain objects containing `$ne` as query operators. Zod `z.string()` rejects non-string inputs with `400` before any query runs.',
       },
       {
-        question: 'Why must a server never rely on CORS alone to protect POST /settings?',
+        question: 'Why does React\'s normal `{comment.text}` rendering protect against most basic XSS?',
         options: [
-          'CORS only allows GET requests in modern browsers',
-          'Non-browser clients like curl ignore CORS headers and can omit Origin altogether',
-          'CORS headers automatically strip cookies after 5 minutes',
-          'Browsers ignore Access-Control-Allow-Origin on port 443',
+          'React encrypts all DOM text with AES.',
+          'React escapes text nodes automatically so characters like `<script>` render as harmless literal text rather than executable HTML.',
+          'React blocks all `fetch` calls to external domains.',
+          'React strips spaces from every string.',
         ],
         correct: 1,
         explanation:
-          'CORS is a browser-enforced reading rule, not server authentication. Direct HTTP clients can hit endpoints without Origin, so session validation and authorization must always run on actual requests.',
+          'Auto-escaping turns `<` and `>` into safe text nodes. XSS sneaks back in if you bypass escaping with `dangerouslySetInnerHTML` or allow `javascript:` links in `href`.',
       },
     ],
-    nextPreview:
-      'Next on Day 73, you will protect expensive routes with per-account fixed-window rate limits (429 + Retry-After) and prove your tests catch real bugs through mutation testing.',
     xray: 'http',
     xrayNote:
-      'Run Preflight in the HTTP x-ray with both available origins, then switch back to the allowed origin, select POST with cookie, and toggle Include cookies to observe how headers behave.',
+      'Watch how the server checks identity first (`401`), then role (`403`), then tenant-scoped database ownership (`404`)—before sending a single byte of data.',
+    nextPreview:
+      'Day 72 explains why browsers block cross-origin requests while `curl` cheerfully succeeds, and adds CORS allowlists, security headers, and rate limiting (`429`).',
+  },
+  {
+    day: 72,
+    title: 'CORS, Security Headers & Rate Limiting',
+    kind: 'Concept',
+    topics: [
+      'Origins and Same-Origin Policy vs curl',
+      'OPTIONS preflight before auth',
+      'Exact allowlists, credentials, and Vary: Origin',
+      'Security headers overview (CSP, HSTS, nosniff)',
+      'Fixed-window rate limiting with 429 and Retry-After',
+    ],
+    minutes: 30,
+    overview:
+      'Almost every beginner hits the dreaded red CORS error the first time their Vite app (`localhost:5173`) calls their Express API (`localhost:3000`)—and wonders why the exact same URL works fine in `curl`. Today you will demystify origins and the Same-Origin Policy, configure exact credentialed CORS properly, add key security headers, and protect your API from bursts and brute-force attacks with a rate limiter.',
+    objectives: [
+      'Determine whether two URLs share the same origin by comparing scheme, host, and port.',
+      'Explain why browsers enforce CORS (including `OPTIONS` preflight before auth) while `curl` does not.',
+      'Configure exact origin allowlists with `Access-Control-Allow-Credentials: true` and `Vary: Origin`, avoiding `*` wildcards.',
+      'Apply core security headers (`X-Content-Type-Options`, `Content-Security-Policy`, `Strict-Transport-Security`) and return `429` + `Retry-After` from a fixed-window rate limiter.',
+    ],
+    prerequisites:
+      'Understanding HTTP request/response headers, status codes, and Express middleware ordering from Phase 4 and Day 70.',
+    sections: [
+      {
+        heading: 'What an Origin Is — and Why `curl` Ignores CORS',
+        body: [
+          'An **origin** is the exact triple of **scheme + host + port**. Two URLs are same-origin only if all three match (remember default ports are implied: `http` uses `80`, `https` uses `443`). Paths like `/api/tasks` vs `/dashboard` do not change the origin.',
+          'Browsers enforce the **Same-Origin Policy** to protect users: without it, a random blog tab you opened could quietly `fetch("https://your-bank.test/api/balance")` using your logged-in cookies and read your private balance! CORS (Cross-Origin Resource Sharing) is simply a server saying to the browser, "Yes, I explicitly trust this frontend origin to read my response."',
+          'That explains the classic beginner mystery: **`curl`, Postman, and server scripts ignore CORS completely**. CORS is a browser safety rule enforced on JavaScript reads—it is NOT authentication and NOT a firewall against attackers running scripts from a terminal.',
+        ],
+        table: {
+          columns: ['Page URL', 'API URL', 'Same origin?', 'Why'],
+          rows: [
+            ['`http://localhost:5173`', '`http://localhost:3000/api`', 'No', 'Different port (`5173` vs `3000`)'],
+            ['`https://app.example.test`', '`https://app.example.test/api`', 'Yes', 'Exact same scheme, host, and implied `443`'],
+            ['`http://app.example.test`', '`https://app.example.test/api`', 'No', 'Different scheme (`http` vs `https`)'],
+            ['`https://app.example.test`', '`https://api.example.test`', 'No', 'Different host (`app.` vs `api.`)'],
+          ],
+        },
+      },
+      {
+        heading: '`OPTIONS` Preflight, Exact Allowlists & `Vary: Origin`',
+        body: [
+          'Whenever your frontend sends a "non-simple" request—such as `PATCH`, `DELETE`, `Content-Type: application/json`, or an `Authorization: Bearer ...` header—to a different origin, the browser first fires an automatic **`OPTIONS` preflight** check asking permission. Crucially, the browser sends NO `Authorization` header and NO cookies on that `OPTIONS` request. Therefore, your CORS middleware **must run before your auth middleware**, otherwise auth replies `401` and the real request never fires!',
+          'When credentials (cookies or Authorization) are allowed, the browser forbids `Access-Control-Allow-Origin: *`. You must check `req.get(\'Origin\')` against an **exact allowlist `Set`** and echo back only the matched origin alongside `Access-Control-Allow-Credentials: true`. Never blindly reflect any `Origin` header the caller sends—that effectively trusts every phishing website on earth.',
+          'Finally, always include `Vary: Origin` whenever the response header changes per origin. Without `Vary: Origin`, a shared CDN or proxy cache could save a response meant for `https://app.example.test` and mistakenly serve those headers to a different origin (or fail CORS for your real app).',
+        ],
+        code: {
+          label: 'cors-middleware.js',
+          language: 'js',
+          source: [
+            'const allowedOrigins = new Set(',
+            '  (process.env.CORS_ORIGINS ?? \'http://localhost:5173\')',
+            '    .split(\',\')',
+            '    .map((o) => o.trim())',
+            '    .filter(Boolean)',
+            ')',
+            '',
+            'export function corsMiddleware(req, res, next) {',
+            '  const origin = req.get(\'Origin\')',
+            '  res.vary(\'Origin\') // Prevents proxy/CDN caches from mixing origins',
+            '',
+            '  if (origin && allowedOrigins.has(origin)) {',
+            '    res.setHeader(\'Access-Control-Allow-Origin\', origin)',
+            '    res.setHeader(\'Access-Control-Allow-Credentials\', \'true\')',
+            '  }',
+            '',
+            '  if (req.method === \'OPTIONS\') {',
+            '    if (!origin || !allowedOrigins.has(origin)) {',
+            '      return res.sendStatus(403)',
+            '    }',
+            '    res.setHeader(\'Access-Control-Allow-Methods\', \'GET,POST,PATCH,PUT,DELETE,OPTIONS\')',
+            '    res.setHeader(\'Access-Control-Allow-Headers\', \'Content-Type, Authorization\')',
+            '    res.setHeader(\'Access-Control-Max-Age\', \'600\')',
+            '    return res.sendStatus(204)',
+            '  }',
+            '',
+            '  return next()',
+            '}',
+          ].join('\n'),
+          explanation:
+            'Register `app.use(corsMiddleware)` near the very top of Express—before auth routes and error handlers—so preflights receive `204` immediately without needing credentials.',
+        },
+      },
+      {
+        heading: 'Core Browser Security Headers',
+        body: [
+          'A handful of HTTP response headers tell browsers to enable built-in guardrails for free. Most production Node apps install `helmet` to set sane defaults, but seeing the raw headers first lets you understand what each line protects and debug blocked scripts confidently.',
+          '`X-Content-Type-Options: nosniff` stops old browser behavior where an uploaded image disguised as HTML gets executed as a script. **`Content-Security-Policy` (CSP)** acts as an allowlist for what scripts, styles, images, and iframes your page may load—stopping injected inline scripts dead in their tracks even if an XSS bug sneaks through. **`Strict-Transport-Security` (HSTS)** tells browsers to always upgrade future visits to HTTPS so users cannot be downgraded to plain HTTP on public Wi-Fi (enable HSTS only once HTTPS works solidly!).',
+        ],
+        table: {
+          columns: ['Header', 'Typical starter value', 'What it stops'],
+          rows: [
+            ['`X-Content-Type-Options`', '`nosniff`', 'MIME-sniffing uploaded files into executable JS'],
+            ['`Content-Security-Policy`', '`default-src \'self\'; object-src \'none\'; frame-ancestors \'none\'`', 'Injected scripts and clickjacking embeds'],
+            ['`Strict-Transport-Security`', '`max-age=31536000; includeSubDomains`', 'HTTPS-to-HTTP downgrade attacks (send over HTTPS only)'],
+            ['`Referrer-Policy`', '`strict-origin-when-cross-origin`', 'Leaking full private URL paths to third-party sites'],
+          ],
+        },
+        code: {
+          label: 'security-headers.js',
+          language: 'js',
+          source: [
+            'export function securityHeaders(req, res, next) {',
+            '  res.setHeader(\'X-Content-Type-Options\', \'nosniff\')',
+            '  res.setHeader(\'Referrer-Policy\', \'strict-origin-when-cross-origin\')',
+            '  res.setHeader(',
+            '    \'Content-Security-Policy\',',
+            '    \"default-src \'self\'; object-src \'none\'; frame-ancestors \'none\'; base-uri \'self\'\"',
+            '  )',
+            '  if (process.env.NODE_ENV === \'production\') {',
+            '    res.setHeader(\'Strict-Transport-Security\', \'max-age=31536000; includeSubDomains\')',
+            '  }',
+            '  next()',
+            '}',
+          ].join('\n'),
+          explanation:
+            'Apply CSP on HTML responses and APIs alike; if your frontend loads fonts or images from a CDN, add only those exact origins to `font-src` or `img-src` instead of allowing `*`.',
+        },
+      },
+      {
+        heading: 'Fixed-Window Rate Limiting (`429` + `Retry-After`)',
+        body: [
+          'Without rate limiting, one attacker can hammer `POST /login` with thousands of password guesses per second—or one buggy frontend `useEffect` loop can melt your database. A **fixed-window rate limiter** counts requests per key (such as `acct:${req.user.id}` for logged-in API calls, or `login:${req.ip}:${email}` for login attempts) inside a time slice like 60 seconds.',
+          'When a caller hits the limit, respond immediately with **`429 Too Many Requests`** and a `Retry-After` header containing the number of seconds remaining in the window (rounded up with `Math.ceil` so `Retry-After` is never `0`). Good API clients wait that many seconds before retrying.',
+          'Keep two trade-offs in mind. First, an in-memory `Map` works wonderfully for a single-server classroom app, whereas multi-instance production apps store counters in Redis so limits apply across all servers. Second, fixed windows allow a tiny burst right across the boundary (max requests at `0:59` and again at `1:00`); sliding windows or token buckets smooth that out when you need stricter control.',
+        ],
+        code: {
+          label: 'rate-limiter.js',
+          language: 'js',
+          source: [
+            'export function createFixedWindowLimiter({ limit, windowMs, now = () => Date.now() }) {',
+            '  const buckets = new Map()',
+            '',
+            '  return function check(key) {',
+            '    const time = now()',
+            '    const entry = buckets.get(key)',
+            '    if (!entry || time >= entry.resetAt) {',
+            '      buckets.set(key, { count: 1, resetAt: time + windowMs })',
+            '      return { allowed: true, remaining: limit - 1, retryAfter: 0 }',
+            '    }',
+            '    if (entry.count >= limit) {',
+            '      const retryAfter = Math.max(1, Math.ceil((entry.resetAt - time) / 1000))',
+            '      return { allowed: false, remaining: 0, retryAfter }',
+            '    }',
+            '    entry.count += 1',
+            '    return { allowed: true, remaining: limit - entry.count, retryAfter: 0 }',
+            '  }',
+            '}',
+          ].join('\n'),
+          explanation:
+            'Notice the injectable `now = () => Date.now()` parameter! On Day 73 you will reuse this exact design to test window boundaries instantly at `0`, `999`, and `1000ms` without slow `setTimeout` sleeps.',
+        },
+      },
+    ],
+    workedExample: {
+      title: 'Wiring Per-Account Rate Limit Middleware into Express',
+      scenario:
+        'An API allows each authenticated user `60` requests per minute, while allowing `5` login attempts per minute per IP + email pair. You also need preflight `OPTIONS` requests to pass cleanly from `http://localhost:5173`.',
+      steps: [
+        {
+          label: 'Mount security headers and CORS before auth',
+          detail:
+            'Place `securityHeaders` and `corsMiddleware` first so `OPTIONS` preflight replies `204` with `Vary: Origin` before `requireAuth` runs.',
+        },
+        {
+          label: 'Wrap `createFixedWindowLimiter` as Express middleware',
+          detail:
+            'Accept a `keyFn` so you can rate-limit by `req.user.id` after auth (avoiding punishing an entire office sharing one NAT IP!) and by IP + email on login.',
+        },
+        {
+          label: 'Emit `429` with `Retry-After` and JSON error message',
+          detail:
+            'When `allowed` is `false`, set `Retry-After` in seconds and return `{ error: "Too many requests", retryAfter }`.',
+        },
+      ],
+      solution: {
+        label: 'app-security-stack.js',
+        language: 'js',
+        source: [
+          'import express from \'express\'',
+          'import { securityHeaders } from \'./security-headers.js\'',
+          'import { corsMiddleware } from \'./cors-middleware.js\'',
+          'import { createFixedWindowLimiter } from \'./rate-limiter.js\'',
+          'import { requireAuth } from \'./session-middleware.js\'',
+          '',
+          'const app = express()',
+          'app.use(securityHeaders)',
+          'app.use(corsMiddleware)',
+          'app.use(express.json({ limit: \'100kb\' }))',
+          '',
+          'function rateLimitMiddleware({ limit, windowMs, keyFn }) {',
+          '  const check = createFixedWindowLimiter({ limit, windowMs })',
+          '  return (req, res, next) => {',
+          '    const result = check(keyFn(req))',
+          '    if (!result.allowed) {',
+          '      res.setHeader(\'Retry-After\', String(result.retryAfter))',
+          '      return res.status(429).json({',
+          '        error: \'Too many requests. Please try again soon.\',',
+          '        retryAfter: result.retryAfter,',
+          '      })',
+          '    }',
+          '    return next()',
+          '  }',
+          '}',
+          '',
+          'const loginLimiter = rateLimitMiddleware({',
+          '  limit: 5,',
+          '  windowMs: 60_000,',
+          '  keyFn: (req) => `login:${req.ip}:${String(req.body?.email ?? \'\').toLowerCase()}`,',
+          '})',
+          '',
+          'const accountLimiter = rateLimitMiddleware({',
+          '  limit: 60,',
+          '  windowMs: 60_000,',
+          '  keyFn: (req) => `acct:${req.user.id}`,',
+          '})',
+          '',
+          'app.post(\'/api/login\', loginLimiter, (_req, res) => res.json({ ok: true }))',
+          'app.get(\'/api/tasks\', requireAuth, accountLimiter, (_req, res) => res.json({ tasks: [] }))',
+          '',
+          'export default app',
+        ].join('\n'),
+      },
+      result:
+        'Cross-origin preflight requests from `http://localhost:5173` receive `204` before auth, responses carry security headers plus `Vary: Origin`, and the 6th rapid login attempt returns `429` with `Retry-After`.',
+    },
+    mistakes: [
+      {
+        title: 'Combining Access-Control-Allow-Origin: * with credentials',
+        why: 'Browsers explicitly reject wildcard `*` whenever `Access-Control-Allow-Credentials: true` is present, breaking login cookies and authenticated fetches.',
+        language: 'js',
+        wrong: 'res.setHeader(\'Access-Control-Allow-Origin\', \'*\')\nres.setHeader(\'Access-Control-Allow-Credentials\', \'true\')',
+        right: 'if (allowedOrigins.has(origin)) {\n  res.setHeader(\'Access-Control-Allow-Origin\', origin)\n  res.setHeader(\'Access-Control-Allow-Credentials\', \'true\')\n  res.vary(\'Origin\')\n}',
+        fix: 'Use an exact `Set` allowlist, echo only matched origins, and always include `Vary: Origin`.',
+      },
+      {
+        title: 'Mounting CORS middleware after requireAuth',
+        why: 'Browsers never attach `Authorization` headers on `OPTIONS` preflight requests, so `requireAuth` rejects the preflight with `401` before CORS headers are added.',
+        language: 'js',
+        wrong: 'app.use(\'/api\', requireAuth)\napp.use(corsMiddleware)',
+        right: 'app.use(corsMiddleware)\napp.use(\'/api\', requireAuth)',
+        fix: 'Always mount CORS before authentication and answer `OPTIONS` with `204`.',
+      },
+      {
+        title: 'Sending HSTS on plain HTTP local dev',
+        why: 'If a browser caches `Strict-Transport-Security` for `localhost`, it may refuse plain `http://localhost` for up to a year.',
+        language: 'js',
+        wrong: 'res.setHeader(\'Strict-Transport-Security\', \'max-age=31536000\')',
+        right: 'if (process.env.NODE_ENV === \'production\') {\n  res.setHeader(\'Strict-Transport-Security\', \'max-age=31536000; includeSubDomains\')\n}',
+        fix: 'Send HSTS only on verified HTTPS production responses.',
+      },
+    ],
+    recap: [
+      'An origin is `scheme + host + port`; browsers enforce the Same-Origin Policy on JS reads while `curl` ignores CORS completely.',
+      'Handle `OPTIONS` preflight requests before auth middleware so unauthenticated preflights receive `204`.',
+      'Use an exact origin allowlist with `Access-Control-Allow-Credentials: true` and `Vary: Origin`—never `*` with credentials or blind origin reflection.',
+      'Set `X-Content-Type-Options: nosniff`, a tight `Content-Security-Policy`, and HTTPS-only `Strict-Transport-Security`.',
+      'Protect logins and APIs with per-key rate limiting returning `429` plus `Retry-After` in whole seconds.',
+    ],
+    tasks: [
+      {
+        title: 'Inspect an OPTIONS preflight and a 429 burst locally',
+        prompt:
+          'Use `curl -i` against your running Express security stack to confirm `OPTIONS` returns `204` with `Vary: Origin`, an untrusted origin is rejected, and the 6th login request returns `429`.',
+        steps: [
+          'Send an `OPTIONS /api/tasks` request with `Origin: http://localhost:5173` and `Access-Control-Request-Headers: authorization`.',
+          'Confirm status `204`, `Access-Control-Allow-Origin: http://localhost:5173`, and `Vary: Origin`.',
+          'Repeat with `Origin: https://evil.example.test` and verify `403` (and no `Access-Control-Allow-Origin`).',
+          'Run a loop sending 6 `POST /api/login` requests and verify request #6 returns `429` with a numeric `Retry-After` header.',
+        ],
+        expected:
+          'Trusted origin gets `204` preflight headers, untrusted origin gets `403`, and request #6 returns `429` + `Retry-After`.',
+        reference: {
+          label: 'curl-checks.sh',
+          language: 'bash',
+          source: [
+            'curl -i -X OPTIONS http://localhost:3000/api/tasks \\',
+            '  -H "Origin: http://localhost:5173" \\',
+            '  -H "Access-Control-Request-Method: GET" \\',
+            '  -H "Access-Control-Request-Headers: authorization"',
+            '',
+            'for i in 1 2 3 4 5 6; do',
+            '  echo "--- Attempt $i ---"',
+            '  curl -s -o /dev/null -D - -X POST http://localhost:3000/api/login \\',
+            '    -H "Content-Type: application/json" \\',
+            '    -d \'{"email":"maya@example.test"}\' | grep -E "HTTP/|Retry-After"',
+            'done',
+          ].join('\n'),
+          note: 'Notice how `curl` happily sends requests even without CORS permission—proving CORS protects browser users, not your endpoint from scripts.',
+        },
+      },
+    ],
+    questions: [
+      {
+        question: 'Why does a `fetch` call from `http://localhost:5173` to `http://localhost:3000` trigger a CORS error in Chrome, while `curl http://localhost:3000/api/tasks` succeeds?',
+        options: [
+          'CORS is enforced by browsers under the Same-Origin Policy to protect logged-in users; CLI tools like `curl` ignore CORS.',
+          'Express automatically detects Chrome and blocks it.',
+          '`curl` automatically sends `Access-Control-Allow-Origin: *`.',
+          'Different port numbers are treated as the same origin by `curl` only.',
+        ],
+        correct: 0,
+        explanation:
+          'Ports `5173` and `3000` are different origins. Browsers block cross-origin JavaScript reads unless the server explicitly permits the origin via CORS headers, whereas `curl` enforces no Same-Origin Policy.',
+      },
+      {
+        question: 'Why should you always send `Vary: Origin` when echoing a matched origin in `Access-Control-Allow-Origin`?',
+        options: [
+          'It enables WebSockets automatically.',
+          'It encrypts the HTTP response headers.',
+          'It tells caches and CDNs not to serve one origin\'s CORS headers to a different origin.',
+          'It forces `OPTIONS` preflights to carry cookies.',
+        ],
+        correct: 2,
+        explanation:
+          'When a response header changes based on the request\'s `Origin`, `Vary: Origin` keeps shared caches from mixing up cached responses across different origins.',
+      },
+      {
+        question: 'Your rate limiter blocks a user for 12.4 seconds left in the current window. What HTTP status and `Retry-After` value should you return?',
+        options: ['403 and `Retry-After: 0`', '429 and `Retry-After: 13`', '401 and `Retry-After: 60`', '503 and `Retry-After: -1`'],
+        correct: 1,
+        explanation:
+          'Rate limiting returns `429 Too Many Requests` with `Retry-After` rounded up with `Math.ceil(12.4)` = `13` whole seconds so clients do not retry too early.',
+      },
+    ],
+    xray: 'http',
+    xrayNote:
+      'Watch the browser send two HTTP trips for cross-origin authenticated calls: first an `OPTIONS` preflight (no token, `204`), then the real `GET`/`POST` carrying `Authorization` and receiving `Vary: Origin`.',
+    nextPreview:
+      'Day 73 puts a safety net under everything you built so far using Node\'s built-in `node:test`, injectable clocks, mutation-thinking, isolated HTTP integration tests, and Playwright E2E.',
   },
   {
     day: 73,
-    title: 'Rate limiting & writing effective tests',
-    kind: 'Concept',
-    topics: ['Fixed-window buckets', 'HTTP 429 & Retry-After', 'Injectable clocks', 'Mutation testing basics'],
-    minutes: 26,
+    title: 'Automated Testing: Unit, Integration & End-to-End',
+    kind: 'Foundation',
+    topics: [
+      'Why automated tests beat manual clicking',
+      'Testing pyramid: unit, integration, E2E',
+      'Built-in node:test and node:assert/strict',
+      'Injectable clocks and mutation-thinking',
+      'Isolated HTTP tests and Playwright E2E',
+    ],
+    minutes: 35,
     overview:
-      "Without a rate budget, a single busy account or brute-force script can exhaust your login endpoint, report queue, or cloud bill. Even worse, a weak test suite can stay green when someone accidentally deletes the limiter. In this lesson, you will build a deterministic fixed-window per-account rate limiter returning HTTP 429 with Retry-After, and verify your tests catch broken implementations using mutation testing.",
+      'Clicking through signup, login, and editing forms before every deploy works when an app has two pages—and falls apart the week it has twenty. Automated tests turn your expectations into fast scripts that catch regressions in seconds instead of letting users discover them in production. Best of all, modern Node.js ships `node:test` and `node:assert/strict` right out of the box with zero extra packages.',
     objectives: [
-      'Implement a per-account fixed-window limiter using Math.floor(ms / 1000) and a Map.',
-      'Return 429 Too Many Requests with a Retry-After header when a caller exceeds their budget.',
-      'Inject time (ms) as a parameter so boundary tests run instantaneously and deterministically.',
-      'Apply mutation testing thinking to prove tests fail against unlimited, shared, and non-resetting bugs.',
+      'Distinguish unit, integration, and end-to-end tests using the testing pyramid trade-offs.',
+      'Write fast, deterministic tests with `node:test` and `node:assert/strict`, including injectable clocks for time-sensitive logic.',
+      'Apply mutation-thinking to confirm every test actually fails when production logic has an off-by-one or flipped condition bug.',
+      'Structure isolated Express HTTP integration tests using ephemeral ports (`app.listen(0)`) and summarize where Playwright E2E tests fit.',
     ],
     prerequisites:
-      'Day 71 (identity resolution before route work), JavaScript Map objects, and basic unit test assertions.',
+      'Comfort with pure functions, async/await, Express routes, and Day 72\'s fixed-window rate limiter.',
     sections: [
       {
-        heading: 'Fixed-window per-account rate buckets',
+        heading: 'Why Automated Tests Beat Manual Clicking (and the Pyramid)',
         body: [
-          "A rate limiter counts how many expensive actions an identity performs inside a time window. A fixed-window limiter divides time into neat buckets using integer division: Math.floor(ms / windowMs). For a 1,000 ms window, timestamps 0, 1, and 999 all land in bucket 0, while timestamp 1,000 lands cleanly in bucket 1.",
-          "Track state per account in a Map keyed by account id, storing { bucket, used }. When a request arrives, if the stored bucket matches the current bucket, keep its used count; otherwise reset used to 0. If used >= limit, reject immediately WITHOUT incrementing used—only admitted requests consume budget.",
-          "Keep one real-world tradeoff in mind: fixed windows permit boundary bursts. A caller could fire 2 requests at 999 ms and 2 more at 1,000 ms—4 requests within 2 milliseconds. Production systems that need smoother traffic often add sliding windows or token buckets, and enforce limits across replicas using atomic Redis commands.",
+          'Manual clicking has three fatal flaws: it is slow, it is boring (so humans skip edge cases at 5 p.m. on Friday), and it forgets every bug you fixed last month. Automated tests run the exact same assertions on every save and every pull request—so when a refactor accidentally breaks `403` role enforcement or a `Retry-After` calculation, you hear about it in half a second.',
+          'The **testing pyramid** helps you decide *what kind* of tests to write so your suite stays both fast and trustworthy. Write **many unit tests** at the base for pure business logic, **several integration tests** in the middle to verify Express routes, middleware, and real database queries together, and a **few end-to-end (E2E) tests** at the top that drive a real browser through your most critical user journeys.',
         ],
         table: {
-          columns: ['Call', 'Bucket Math.floor(ms/1000)', 'Stored before', 'Decision', 'Stored after'],
+          columns: ['Layer', 'What it exercises', 'Speed', 'Count', 'Tool in this course'],
           rows: [
-            ["allow('a', 0)", '0', 'none (0)', 'true (1/2)', '{ bucket: 0, used: 1 }'],
-            ["allow('a', 1)", '0', '{ bucket: 0, used: 1 }', 'true (2/2)', '{ bucket: 0, used: 2 }'],
-            ["allow('a', 999)", '0', '{ bucket: 0, used: 2 }', 'false (limit hit)', '{ bucket: 0, used: 2 }'],
-            ["allow('b', 999)", '0', 'none (0)', 'true (1/2)', '{ bucket: 0, used: 1 }'],
-            ["allow('a', 1000)", '1', '{ bucket: 0, used: 2 }', 'true (reset! 1/2)', '{ bucket: 1, used: 1 }'],
+            ['Unit', 'One pure function or class in memory', 'Microseconds', 'Many', '`node:test` + `node:assert/strict`'],
+            ['Integration', 'HTTP route + middleware + isolated test DB', 'Tens of ms', 'Moderate', '`node:test` + `fetch` + `app.listen(0)`'],
+            ['End-to-End (E2E)', 'Real browser + React UI + API + DB', 'Seconds each', 'Few (critical flows)', 'Playwright'],
           ],
         },
+        points: [
+          'Avoid the "ice-cream cone" anti-pattern (almost all slow E2E tests): slow flaky suites get ignored by teams.',
+          'Test observable behavior (inputs, outputs, status codes), not private internal variable names.',
+        ],
       },
       {
-        heading: 'HTTP 429 Too Many Requests and Retry-After',
+        heading: 'Zero-Dependency Testing with `node:test` and `node:assert/strict`',
         body: [
-          "Returning 400 Bad Request for a throttled client sends the wrong signal—the request payload was fine; the caller just moved too fast. HTTP defines 429 Too Many Requests specifically for rate limits, paired with the Retry-After header telling polite clients how many seconds to wait before retrying.",
-          "Always apply the rate limit after resolving who is calling and before kicking off expensive work like report generation, emails, or bcrypt password verification. On POST /reports, accepted jobs respond with 202 Accepted ({ queued: true }), while throttled requests stop immediately with Retry-After: 1 and status 429.",
+          'Node.js includes a full built-in test runner (`node:test`) and strict assertion library (`node:assert/strict`)—no Jest, Mocha, or Babel configuration required. You group related checks with `describe` and `it`, use `beforeEach` and `after` hooks for setup and cleanup, and run everything with `node --test`.',
+          'Always import `node:assert/strict` (not legacy `node:assert`). Strict mode uses `===` equality (`equal`) and strict deep comparison (`deepEqual`) so `1` never accidentally passes as `\'1\'`. Remember that `assert.rejects` lets you verify an async function rejects with the expected error without ugly `try/catch` boilerplate.',
         ],
         code: {
-          label: 'Express handler enforcing a per-account report budget',
+          label: 'validators.test.js',
           language: 'js',
-          source: `app.post('/reports', (req, res) => {
-  // Classroom fixture header — derive from verified auth state in production.
-  const id = req.get('x-lab-account') || 'demo'
-  if (!allow(id, clock)) {
-    return res.set('Retry-After', '1').sendStatus(429)
-  }
-  res.status(202).json({ queued: true })
-})`,
+          source: [
+            'import { describe, it } from \'node:test\'',
+            'import assert from \'node:assert/strict\'',
+            '',
+            'function normalizeEmail(raw) {',
+            '  if (typeof raw !== \'string\') throw new TypeError(\'Email must be a string\')',
+            '  return raw.trim().toLowerCase()',
+            '}',
+            '',
+            'describe(\'normalizeEmail\', () => {',
+            '  it(\'trims whitespace and lowercases characters\', () => {',
+            '    assert.equal(normalizeEmail(\'  Maya@Example.TEST  \'), \'maya@example.test\')',
+            '  })',
+            '',
+            '  it(\'throws on non-string operator objects\', () => {',
+            '    assert.throws(() => normalizeEmail({ $ne: \'\' }), TypeError)',
+            '  })',
+            '})',
+          ].join('\n'),
           explanation:
-            'Rejected requests never enqueue work, and the Retry-After header gives clients a clear backoff hint in seconds.',
+            'Run with `node --test` (Node automatically discovers `*.test.js` files). Clear test names double as living documentation when something fails in CI.',
+          output: [
+            '▶ normalizeEmail',
+            '  ✔ trims whitespace and lowercases characters (0.6ms)',
+            '  ✔ throws on non-string operator objects (0.2ms)',
+            '✔ normalizeEmail (2.1ms)',
+            'ℹ pass 2  fail 0',
+          ].join('\n'),
         },
       },
       {
-        heading: 'Injectable clocks for deterministic boundary tests',
+        heading: 'Injectable Clocks & Mutation-Thinking',
         body: [
-          "If your limiter calls Date.now() directly inside the function, testing a 1-second reset forces your test suite to sleep with setTimeout. Sleeping tests are slow, flaky on busy CI machines, and almost impossible to aim exactly at the 999 ms vs 1,000 ms boundary.",
-          "Passing ms as an argument—allow(account, ms)—turns time into plain data. Your production route simply passes a live clock (Date.now()), while tests call allow('a', 999) and allow('a', 1000) in microseconds with 100% repeatability.",
-        ],
-        points: [
-          'Pass clock timestamps into pure policy functions instead of reading Date.now() deep inside logic.',
-          'Test the exact edges: last millisecond of the old bucket (999) and first millisecond of the new bucket (1000).',
-          'Never leave idle keys in an unbounded production Map without TTL expiration or eviction.',
-        ],
-      },
-      {
-        heading: 'Mutation testing: testing your tests',
-        body: [
-          "A test that only checks allow('a', 0) === true passes for a working limiter—and also passes for () => true! That gives you zero confidence that rate limiting actually works.",
-          "Mutation testing checks the strength of your test suite by feeding it deliberately broken versions (mutants) of your code and verifying that at least one assertion fails for every mutant. Here, three classic mutants expose weak tests immediately: an unlimited limiter that always returns true, a shared global counter that mixes accounts together, and a non-resetting limiter that ignores timestamps.",
+          'Beginner tests often turn flaky the moment time enters the picture. Calling `await setTimeout(1050)` inside a rate-limiter test makes the suite crawl—and busy CI machines sometimes wake up early or late. Instead, **inject the clock** as a parameter defaulting to `() => Date.now()`. Inside your test you pass `() => fakeNow`, jump straight from `0ms` to `999ms` to `1000ms` instantaneously, and achieve exact deterministic boundary testing.',
+          '**Mutation-thinking** is the superpower that separates fake green checkmarks from real safety nets. After a test passes, mentally ask: *"If someone broke the code slightly—changed `>=` to `>`, deleted an `if`, or swapped `403` for `200`—would this test actually fail?"* Testing the rate limiter at `0`, `999`, and `1000ms` catches the exact off-by-one bug where `time >= entry.resetAt` gets accidentally changed to `time > entry.resetAt`.',
         ],
         code: {
-          label: 'Audit function that kills three common limiter mutants',
+          label: 'rate-limiter.test.js',
           language: 'js',
-          source: `export function audit(factory) {
-  const allow = factory()
-  return (
-    allow('a', 0) &&
-    allow('a', 1) &&
-    !allow('a', 999) &&
-    allow('b', 999) &&
-    allow('a', 1000)
-  )
-}`,
+          source: [
+            'import { it } from \'node:test\'',
+            'import assert from \'node:assert/strict\'',
+            'import { createFixedWindowLimiter } from \'./rate-limiter.js\'',
+            '',
+            'it(\'blocks at 999ms and resets cleanly at 1000ms\', () => {',
+            '  let clock = 10_000',
+            '  const check = createFixedWindowLimiter({',
+            '    limit: 1,',
+            '    windowMs: 1_000,',
+            '    now: () => clock,',
+            '  })',
+            '',
+            '  // t = 0ms: first request passes',
+            '  assert.equal(check(\'acct:maya\').allowed, true)',
+            '',
+            '  // t = 999ms: still inside the 1000ms window -> blocked, Retry-After rounds up to 1s',
+            '  clock = 10_999',
+            '  assert.deepEqual(check(\'acct:maya\'), { allowed: false, remaining: 0, retryAfter: 1 })',
+            '',
+            '  // t = 1000ms: window expired -> allowed again (catches `>=` vs `>` mutation!)',
+            '  clock = 11_000',
+            '  assert.equal(check(\'acct:maya\').allowed, true)',
+            '})',
+          ].join('\n'),
           explanation:
-            "Each clause catches a distinct regression: !allow('a', 999) kills the unlimited mutant, allow('b', 999) kills the shared global counter mutant, and allow('a', 1000) kills the non-resetting mutant.",
+            'Testing `999ms` and `1000ms` takes under a millisecond—zero sleeps, zero flakiness—and immediately catches an off-by-one boundary mutation.',
+        },
+      },
+      {
+        heading: 'Isolated HTTP Integration Tests & Playwright E2E Overview',
+        body: [
+          'Unit tests cannot prove your Express middleware order is right—for example, they will not notice if `requireAuth` accidentally sits above `corsMiddleware`. HTTP integration tests spin up your real Express `app` on port `0` (`app.listen(0)` asks the OS for any free port so parallel runs never collide!), fire real `fetch` calls, assert status codes and JSON bodies, reset database state before each test, and shut the server down cleanly in `after()`.',
+          'Never point automated tests at a developer\'s personal database or—worse—production! Always require a dedicated `TEST_MONGO_URI` (or disposable in-memory/test SQLite database) and wipe collections in `beforeEach` so test order never affects outcomes.',
+          'At the very top of the pyramid sits **Playwright** for end-to-end tests. Playwright launches a real Chromium/Firefox/WebKit browser, fills inputs, clicks buttons, waits for network updates, and asserts what a human actually sees—perfect for 3 to 5 high-value journeys like "sign up → create task → reload → task persists."',
+        ],
+        code: {
+          label: 'playwright-example.spec.js',
+          language: 'js',
+          source: [
+            '// High-level Playwright E2E example (install @playwright/test separately)',
+            'import { test, expect } from \'@playwright/test\'',
+            '',
+            'test(\'member can sign in and see their created note after reload\', async ({ page }) => {',
+            '  await page.goto(\'http://localhost:5173/login\')',
+            '  await page.getByLabel(\'Email\').fill(\'maya@example.test\')',
+            '  await page.getByLabel(\'Password\').fill(\'paper-harbor-9142!\')',
+            '  await page.getByRole(\'button\', { name: \'Sign in\' }).click()',
+            '',
+            '  await page.getByLabel(\'New note\').fill(\'Check backups\')',
+            '  await page.getByRole(\'button\', { name: \'Add\' }).click()',
+            '  await page.reload()',
+            '  await expect(page.getByText(\'Check backups\')).toBeVisible()',
+            '})',
+          ].join('\n'),
+          explanation:
+            'Prefer accessible role/label locators (`getByRole`, `getByLabel`) over brittle CSS classes—they make tests resilient to visual redesigns and reward accessible HTML.',
         },
       },
     ],
     workedExample: {
-      title: 'Enforce and audit a 2-per-second report rate budget',
+      title: 'Isolated HTTP Integration Test for a Protected Express App',
       scenario:
-        "A busy account drains the shared /reports queue. The starter uses one global counter, responds with 400 when exhausted, and has an audit test that only calls allow('a', 0). Fix the limiter, the HTTP status/header, and the audit function.",
+        'You want an automated integration test proving that unauthenticated `GET /api/notes` returns `401`, authenticated `POST /api/notes` returns `201` with a persisted note, and `OPTIONS /api/notes` from an allowed origin succeeds with `204` before auth.',
       steps: [
         {
-          label: 'Replace global counter with per-account Map buckets',
+          label: 'Export `createApp(db)` separately from `server.js`',
           detail:
-            'Compute bucket = Math.floor(ms / 1000), reset used when the bucket changes, and only increment when allowing the request.',
-          code: `const users = new Map()
-return (account, ms) => {
-  const bucket = Math.floor(ms / 1000)
-  const old = users.get(account)
-  const used = old?.bucket === bucket ? old.used : 0
-  if (used >= 2) return false
-  users.set(account, { bucket, used: used + 1 })
-  return true
-}`,
-          language: 'js',
+            'Keeping `app.listen(PORT)` out of `app.js` lets tests mount Express with a fresh isolated store on ephemeral port `0` without binding port `3000`.',
         },
         {
-          label: 'Return 429 with Retry-After: 1 on exhaustion',
+          label: 'Boot once in `before`, reset state in `beforeEach`, close in `after`',
           detail:
-            'Replace sendStatus(400) so clients recognize rate throttling and know how long to back off.',
-          code: `if (!allow(id, clock)) {
-  return res.set('Retry-After', '1').sendStatus(429)
-}`,
-          language: 'js',
+            'Resetting `store.notes.clear()` before every `it()` guarantees tests can run in any order with zero shared leftovers.',
         },
         {
-          label: 'Expand audit(factory) to test all four policy rules',
+          label: 'Exercise real HTTP requests with built-in `fetch`',
           detail:
-            'Verify two allowed requests, rejection at 999 ms, isolation for account b at 999 ms, and reset for account a at 1,000 ms.',
-          code: `export function audit(factory) {
-  const allow = factory()
-  return allow('a', 0) && allow('a', 1) &&
-    !allow('a', 999) && allow('b', 999) && allow('a', 1000)
-}`,
-          language: 'js',
-        },
-        {
-          label: 'Keep production warnings clear',
-          detail:
-            'Remember x-lab-account is only a test fixture. Production APIs derive account identity from verified auth tokens and store counters atomically across replicas.',
-          language: 'text',
-          code: `Classroom: in-memory Map + injectable clock + x-lab-account header
-Production: shared Redis atomic script + TTL eviction + verified user/tenant id`,
+            'Verify status codes, CORS headers (`Vary: Origin`), and persisted JSON responses using Node\'s built-in `fetch` and `assert.equal`.',
         },
       ],
       solution: {
-        label: 'Repaired rate limiter, HTTP route, and mutation audit',
+        label: 'notes-api.test.js',
         language: 'js',
-        source: `import express from 'express'
-
-export function limiter() {
-  const users = new Map()
-  return (account, ms) => {
-    const bucket = Math.floor(ms / 1000)
-    const old = users.get(account)
-    const used = old?.bucket === bucket ? old.used : 0
-    if (used >= 2) return false
-    users.set(account, { bucket, used: used + 1 })
-    return true
-  }
-}
-
-export function audit(factory) {
-  const allow = factory()
-  return allow('a', 0) && allow('a', 1) &&
-    !allow('a', 999) && allow('b', 999) && allow('a', 1000)
-}
-
-const allow = limiter()
-const app = express()
-export let clock = 0
-export function advance(ms) { clock += ms }
-
-app.post('/reports', (req, res) => {
-  const id = req.get('x-lab-account') || 'demo'
-  if (!allow(id, clock)) {
-    return res.set('Retry-After', '1').sendStatus(429)
-  }
-  res.status(202).json({ queued: true })
-})
-
-export default app`,
+        source: [
+          'import { describe, it, before, beforeEach, after } from \'node:test\'',
+          'import assert from \'node:assert/strict\'',
+          'import express from \'express\'',
+          '',
+          '// Minimal self-contained app factory representing your real Express app',
+          'function createApp(store) {',
+          '  const app = express()',
+          '  app.use((req, res, next) => {',
+          '    const origin = req.get(\'Origin\')',
+          '    res.vary(\'Origin\')',
+          '    if (origin === \'http://localhost:5173\') {',
+          '      res.setHeader(\'Access-Control-Allow-Origin\', origin)',
+          '    }',
+          '    if (req.method === \'OPTIONS\') return res.sendStatus(204)',
+          '    return next()',
+          '  })',
+          '  app.use(express.json())',
+          '  app.use(\'/api\', (req, res, next) => {',
+          '    if (req.get(\'Authorization\') !== \'Bearer test-token\') {',
+          '      return res.status(401).json({ error: \'Authentication required\' })',
+          '    }',
+          '    return next()',
+          '  })',
+          '  app.post(\'/api/notes\', (req, res) => {',
+          '    const note = { id: String(store.notes.size + 1), title: req.body.title }',
+          '    store.notes.set(note.id, note)',
+          '    return res.status(201).json(note)',
+          '  })',
+          '  app.get(\'/api/notes\', (_req, res) => res.json([...store.notes.values()]))',
+          '  return app',
+          '}',
+          '',
+          'describe(\'notes API integration\', () => {',
+          '  const store = { notes: new Map() }',
+          '  let server',
+          '  let baseUrl',
+          '',
+          '  before(async () => {',
+          '    server = createApp(store).listen(0)',
+          '    await new Promise((resolve) => server.once(\'listening\', resolve))',
+          '    baseUrl = `http://127.0.0.1:${server.address().port}`',
+          '  })',
+          '  beforeEach(() => store.notes.clear())',
+          '  after(() => new Promise((resolve) => server.close(resolve)))',
+          '',
+          '  it(\'answers OPTIONS preflight before auth\', async () => {',
+          '    const res = await fetch(`${baseUrl}/api/notes`, {',
+          '      method: \'OPTIONS\',',
+          '      headers: { Origin: \'http://localhost:5173\' },',
+          '    })',
+          '    assert.equal(res.status, 204)',
+          '    assert.equal(res.headers.get(\'vary\'), \'Origin\')',
+          '  })',
+          '',
+          '  it(\'rejects missing auth with 401\', async () => {',
+          '    const res = await fetch(`${baseUrl}/api/notes`)',
+          '    assert.equal(res.status, 401)',
+          '  })',
+          '',
+          '  it(\'creates and lists a note cleanly\', async () => {',
+          '    const headers = { Authorization: \'Bearer test-token\', \'Content-Type\': \'application/json\' }',
+          '    const created = await fetch(`${baseUrl}/api/notes`, {',
+          '      method: \'POST\', headers, body: JSON.stringify({ title: \'Ship Day 73\' }),',
+          '    })',
+          '    assert.equal(created.status, 201)',
+          '    const list = await (await fetch(`${baseUrl}/api/notes`, { headers })).json()',
+          '    assert.equal(list.length, 1)',
+          '    assert.equal(list[0].title, \'Ship Day 73\')',
+          '  })',
+          '})',
+        ].join('\n'),
       },
       result:
-        'Requests 1 and 2 return 202; request 3 returns 429 with Retry-After: 1; account b stays unaffected; advancing clock to 1,000 admits account a again; audit returns true for valid limiters and false for unlimited, shared, and stale mutants.',
+        'Node binds a free temporary port, runs all three real HTTP checks in ~15 milliseconds against isolated empty state per test, and shuts the server down cleanly so the CLI exits immediately.',
     },
     mistakes: [
       {
-        title: 'Using one shared counter instead of keying by account',
-        why: 'One noisy caller immediately locks every other user out of the service.',
-        wrong: `let used = 0
-return (account, ms) => ++used <= 2`,
-        right: `const users = new Map()
-return (account, ms) => {
-  const bucket = Math.floor(ms / 1000)
-  const old = users.get(account)
-  const used = old?.bucket === bucket ? old.used : 0
-  if (used >= 2) return false
-  users.set(account, { bucket, used: used + 1 })
-  return true
-}`,
+        title: 'Using setTimeout sleeps to test expiration or rate limits',
+        why: 'Real sleeps slow down every test run and randomly fail on overloaded CI runners.',
         language: 'js',
-        fix: 'Store { bucket, used } per account (or per tenant/IP depending on the endpoint).',
+        wrong: 'await new Promise((r) => setTimeout(r, 1050))',
+        right: 'clock += 1000 // injected now: () => clock',
+        fix: 'Inject a clock function (`now = () => Date.now()`) so tests advance time deterministically in 0ms.',
       },
       {
-        title: 'Writing only happy-path tests',
-        why: 'Testing only allow("a", 0) passes even if someone deletes the entire limiter.',
-        wrong: `export function audit(factory) {
-  const allow = factory()
-  return allow('a', 0)
-}`,
-        right: `export function audit(factory) {
-  const allow = factory()
-  return allow('a', 0) && allow('a', 1) &&
-    !allow('a', 999) && allow('b', 999) && allow('a', 1000)
-}`,
+        title: 'Hardcoding port 3000 inside integration tests',
+        why: 'Tests crash with `EADDRINUSE` whenever your dev server or another CI test worker is already listening on port `3000`.',
         language: 'js',
-        fix: 'Assert exhaustion, cross-account isolation, and window reset explicitly—then confirm mutants fail.',
+        wrong: 'const server = app.listen(3000)',
+        right: 'const server = app.listen(0)\nconst { port } = server.address()',
+        fix: 'Use port `0` so the OS assigns a guaranteed free ephemeral port, and always close the server in `after()`.',
       },
       {
-        title: 'Returning 400 without Retry-After',
-        why: '400 implies malformed input and leaves clients guessing when they may safely retry.',
-        wrong: `if (!allow(id, clock)) return res.sendStatus(400)`,
-        right: `if (!allow(id, clock)) {
-  return res.set('Retry-After', '1').sendStatus(429)
-}`,
+        title: 'Writing tests that pass even when the code is broken',
+        why: 'Assertions like `assert.ok(result)` miss wrong status codes, empty arrays, and off-by-one bugs.',
         language: 'js',
-        fix: 'Return HTTP 429 Too Many Requests with a Retry-After header indicating the wait interval.',
+        wrong: 'assert.ok(res)',
+        right: 'assert.equal(res.status, 403)',
+        fix: 'Practice mutation-thinking: temporarily break the rule you are testing and verify the test turns red.',
       },
     ],
     recap: [
-      'A fixed-window limiter groups requests by account id and Math.floor(ms / 1000) time bucket.',
-      'Only admitted requests consume budget; rejected ones stop immediately before expensive work runs.',
-      'Respond to throttled traffic with 429 Too Many Requests and a Retry-After header.',
-      'Inject time (ms) into limiter logic so boundary tests (999 ms vs 1,000 ms) are instant and deterministic.',
-      'Mutation testing ensures your assertions actually fail on unlimited, shared-counter, and non-resetting bugs.',
+      'Follow the testing pyramid: lots of fast unit tests, moderate HTTP integration tests, and a focused set of Playwright E2E flows.',
+      'Node ships `node:test` and `node:assert/strict` built in—zero extra dependencies needed to test backend logic.',
+      'Inject clocks (`now = () => Date.now()`) to test exact boundaries (`0`, `999`, `1000ms`) deterministically with no sleeps.',
+      'Use mutation-thinking to verify your assertions actually catch off-by-one and permission regressions.',
+      'Isolate HTTP integration tests with `createApp()`, `app.listen(0)`, per-test DB resets, and clean `after()` teardown.',
     ],
     tasks: [
       {
-        title: 'Run your audit against three broken mutants',
+        title: 'Apply mutation-thinking to your rate-limiter test',
         prompt:
-          'Invoke audit(factory) with a valid limiter, an always-true limiter, a shared-counter limiter, and a non-resetting limiter, confirming only the valid one returns true.',
+          'Run `node --test` against Day 72\'s rate limiter with `0`, `999`, and `1000ms` boundary checks, then intentionally introduce two bugs one at a time to watch your tests catch both.',
         steps: [
-          'Pass () => () => true to audit and expect false.',
-          'Pass a shared closure counter (ignoring account) and expect false.',
-          'Pass a per-account Map counter (ignoring ms) and expect false.',
-          'Pass your repaired limiter factory and expect true.',
+          'Save `rate-limiter.js` and `rate-limiter.test.js` in a practice folder and run `node --test`.',
+          'Confirm all assertions pass cleanly.',
+          'Temporarily change `time >= entry.resetAt` to `time > entry.resetAt` and re-run `node --test`—verify the `1000ms` assertion fails.',
+          'Restore it, then change `Math.ceil` to `Math.floor` and add an assertion for `999ms` returning `retryAfter: 1` (at `100ms` left, `Math.floor` returns `0`—caught!).',
         ],
-        expected: 'Output logs { valid: true, unlimited: false, shared: false, stale: false }.',
+        expected:
+          'Both deliberate mutations turn `node --test` red immediately; restoring the real implementation brings it back to green.',
         reference: {
-          label: 'Mutation check script',
-          language: 'js',
-          source: `import { audit, limiter } from './rateLimit.js'
-
-const unlimited = () => () => true
-const shared = () => {
-  let n = 0
-  return () => ++n <= 2
-}
-const stale = () => {
-  const m = new Map()
-  return id => {
-    const n = (m.get(id) || 0) + 1
-    m.set(id, n)
-    return n <= 2
-  }
-}
-
-console.log({
-  valid: audit(limiter),
-  unlimited: audit(unlimited),
-  shared: audit(shared),
-  stale: audit(stale),
-})`,
-          note: 'Whenever you fix a production bug, keep a regression test that fails against the pre-fix version.',
-        },
-      },
-      {
-        title: 'Verify HTTP 429 and Retry-After across window reset',
-        prompt:
-          'Send three POST /reports calls at clock 0, verify the third returns 429 with Retry-After: 1, then call advance(1000) and verify the next request succeeds with 202.',
-        steps: [
-          'Send three POST /reports requests with header x-lab-account: a.',
-          'Assert statuses [202, 202, 429] and Retry-After === "1" on the third response.',
-          'Call advance(1000) to cross cleanly into bucket 1.',
-          'Send one more POST /reports and verify status 202.',
-        ],
-        expected: 'Exact sequence [202, 202, 429, 202] with Retry-After: 1 on the 429 response.',
-        reference: {
-          label: 'HTTP throttling boundary check',
-          language: 'js',
-          source: `const send = () => http('POST', '/reports', {}, { 'x-lab-account': 'a' })
-const r1 = await send()
-const r2 = await send()
-const r3 = await send()
-advance(1000)
-const r4 = await send()
-console.log([r1.status, r2.status, r3.status, r4.status], r3.headers['retry-after'])`,
-          note: 'Remember: in multi-replica deployments, replace the in-memory Map with shared atomic storage.',
+          label: 'run-tests.sh',
+          language: 'bash',
+          source: [
+            'node --test rate-limiter.test.js',
+            '# Expect: pass 1, fail 0',
+            '# After changing >= to >:',
+            '# Expect: fail 1 (AssertionError at t = 1000ms: false !== true)',
+          ].join('\n'),
+          note: 'Always revert mutations after checking—the goal is proving your test suite actually guards the exact bugs that hurt production.',
         },
       },
     ],
     questions: [
       {
-        question: 'A test only checks allow("a", 0) === true and passes for both a correct limiter and () => true. What is missing?',
+        question: 'In the testing pyramid, why do teams keep end-to-end (Playwright) tests smaller in count than unit tests?',
         options: [
-          'A larger JSON body on POST /reports',
-          'Assertions that exercise exhaustion, another account, and the next window reset',
-          'A longer setTimeout delay before running the first call',
-          'A random UUID passed as the account header',
+          'Playwright cannot click buttons or fill forms.',
+          'Unit tests automatically verify CSS layout across phones.',
+          'End-to-end tests cannot run inside GitHub Actions.',
+          'End-to-end tests spin up real browsers, making them slower and costlier to maintain, so they work best covering critical user journeys.',
         ],
-        correct: 1,
+        correct: 3,
         explanation:
-          'Happy-path checks cannot distinguish a working limiter from a stub that allows everything. Exercising the rejected third call, an unrelated account, and the 1,000 ms reset catches all three regression classes.',
+          'Playwright gives huge real-world confidence, so you reserve it for key flows (login, core CRUD, checkout) while letting fast unit and integration tests cover dozens of edge cases.',
       },
       {
-        question: 'Why pass ms as a parameter to allow(account, ms) instead of calling Date.now() inside it?',
-        options: [
-          'Node.js blocks Date.now() inside Express middleware',
-          'Injecting time lets tests hit exact window boundaries (999 vs 1,000) instantly and reliably',
-          'Math.floor only works on manually supplied integers',
-          'It automatically synchronizes clocks across multiple server replicas',
-        ],
+        question: 'You mutate `if (!entry || time >= entry.resetAt)` to `if (!entry || time > entry.resetAt)` in your rate limiter. Which test input catches that bug immediately?',
+        options: ['`time = start + 0`', '`time = start + windowMs` (e.g., `1000ms`)', '`time = start + 500`', '`time = start + 5000`'],
         correct: 1,
         explanation:
-          'An injectable clock removes flakiness and waiting from tests. Production passes real timestamps while tests deterministically probe boundary conditions in microseconds.',
+          'At exactly `start + windowMs`, `>=` resets the window (`true`) while mutated `>` keeps it blocked (`false`). Testing exact boundaries defeats off-by-one bugs.',
       },
       {
-        question: 'What is a known weakness of simple fixed-window rate limiters in production?',
+        question: 'Why do integration tests pass `0` to `app.listen(0)` instead of `3000`?',
         options: [
-          'They cannot return HTTP status 429',
-          'They can allow double-sized bursts right across adjacent window boundaries',
-          'They always block different users together in one bucket',
-          'They require HTTPS cookies to compute Math.floor',
+          'Port `0` disables authentication middleware.',
+          'Port `0` enables HTTPS automatically.',
+          'Port `0` asks the operating system for any available ephemeral port, avoiding `EADDRINUSE` collisions.',
+          'Node.js blocks port `3000` when running `node --test`.',
         ],
-        correct: 1,
+        correct: 2,
         explanation:
-          'With a 2-per-second fixed window, a caller can send 2 requests at 999 ms and 2 more at 1,000 ms—4 requests within 2 milliseconds. Sliding windows or token buckets smooth those boundary bursts.',
+          'Letting the OS pick a free port means tests never conflict with your running dev server or other parallel test files.',
       },
     ],
-    nextPreview:
-      'Until now every route followed request-response HTTP. On Day 74, you will explore persistent real-time messaging with WebSockets, JSON validation, sequence deduplication, and safe cleanup.',
     xray: 'http',
     xrayNote:
-      'Send the same request under reader and editor in the HTTP x-ray to pinpoint where a per-account budget belongs: after identity resolution and before expensive work.',
+      'Watch each integration test issue real HTTP requests to `127.0.0.1:<ephemeral-port>` with clean empty state—catching middleware order bugs like `OPTIONS` after auth that pure unit tests miss.',
+    nextPreview:
+      'Day 74 opens up real-time web features: deciding between polling, Server-Sent Events (SSE), and WebSockets, and keeping open connections clean inside Node\'s event loop.',
   },
   {
     day: 74,
-    title: 'Real-time communication with WebSockets',
+    title: 'Real-Time Web Apps: Polling, SSE & WebSockets',
     kind: 'Concept',
-    topics: ['Polling vs SSE vs WebSockets', 'Validating JSON frames', 'Sequence deduplication', 'ReadyState & cleanup'],
-    minutes: 26,
+    topics: [
+      'Comparing short polling, SSE, and WebSockets',
+      'Authenticated SSE streams and Last-Event-ID replay',
+      'Cleanup on res.on(\'close\') and heartbeat pings',
+      'WebSockets: JSON validation and monotonic seq dedup',
+      'Safe { ack: seq } sending and listener teardown',
+    ],
+    minutes: 32,
     overview:
-      "Standard HTTP works well when the client asks and the server answers once, but live dashboards, chats, and price tickers need messages pushed the instant data changes. In this lesson, you will compare polling, Server-Sent Events, and WebSockets, then build a resilient WebSocket consumer that validates untrusted JSON, deduplicates replayed sequence numbers, acknowledges safely, and cleans up its own listener.",
+      'Some apps feel alive the instant data changes—live deployment logs, notification badges, collaborative boards, or team chat. HTTP request-response alone only updates when the user refreshes, so you need a real-time delivery pattern. Today you will compare short polling, Server-Sent Events (SSE), and WebSockets, then build resilient, leak-free SSE and WebSocket handlers.',
     objectives: [
-      'Compare HTTP polling, Server-Sent Events (SSE), and bidirectional WebSockets.',
-      'Parse and validate untrusted incoming JSON frames without letting malformed input corrupt state.',
-      'Deduplicate duplicate or out-of-order messages using a monotonic integer sequence number.',
-      'Check readyState === 1 before sending acknowledgments and detach listeners without closing shared sockets.',
+      'Choose the simplest real-time transport—short polling, SSE, or WebSockets—for a given product requirement.',
+      'Implement an authenticated SSE stream with proper headers, `flushHeaders()`, team-scoped `Last-Event-ID` replay, heartbeats, and `res.on(\'close\')` cleanup.',
+      'Validate inbound WebSocket JSON frames, deduplicate retries with monotonic `seq` numbers, and send `{ ack: seq }` only when `readyState === 1`.',
+      'Explain why keeping thousands of idle sockets open does not block Node\'s event loop—and why forgetting cleanup leaks memory.',
     ],
     prerequisites:
-      'Comfort with JavaScript closures, try/catch, EventTarget listeners, and JSON serialization.',
+      'Understanding Node\'s event loop, Express responses, Zod validation, and auth middleware from Days 70–71.',
     sections: [
       {
-        heading: 'Choosing between polling, SSE, and WebSockets',
+        heading: 'Short Polling vs SSE vs WebSockets',
         body: [
-          "Apps have three common ways to receive live updates. With HTTP polling, the browser repeatedly asks 'anything new?' every second—simple to build, yet wasteful when nothing changed and laggy between ticks. Server-Sent Events (SSE, Day 76) keep one normal HTTP response open so the server pushes text frames one way.",
-          "WebSockets upgrade an HTTP connection into a persistent, full-duplex TCP channel where both client and server send messages anytime over the same socket. Whenever the browser also needs to send low-latency frames back—such as chat messages, cursor positions, or { ack: seq } receipts—WebSockets shine.",
+          'Always pick the **simplest** mechanism that meets the user experience! If a dashboard only needs fresh numbers every 30 seconds, **short polling** (`setInterval` + `fetch`) is boring, cache-friendly, stateless, and trivial to scale. You do not need WebSockets to check a report that updates twice a minute.',
+          'When updates arrive *irregularly* and flow **one way (server → browser)**—like live alerts, AI token streaming, order status, or build logs—**Server-Sent Events (SSE)** shine. SSE runs over ordinary HTTP, auto-reconnects natively with `Last-Event-ID`, works cleanly with CDNs/load balancers, and takes about 25 lines of Express.',
+          'Reach for **WebSockets** when you need low-latency, **two-way (bidirectional)** messaging where both client and server push frames constantly—multiplayer cursors, collaborative editing, or active real-time chat.',
         ],
         table: {
-          columns: ['Transport', 'Direction', 'Protocol', 'Best fit'],
+          columns: ['Feature', 'Short Polling', 'Server-Sent Events (SSE)', 'WebSockets'],
           rows: [
-            ['HTTP polling', 'Client pulls repeatedly', 'Separate HTTP requests', 'Rare updates or legacy proxies'],
-            ['SSE (EventSource)', 'Server -> Client only', 'Single long-lived HTTP response', 'Live feeds, deploy logs, notifications'],
-            ['WebSocket', 'Bidirectional (full duplex)', 'Upgraded persistent socket', 'Chat, collaboration, tickers with acks'],
+            ['Direction', 'Client asks repeatedly', 'Server → Client (one-way)', 'Both ways (full-duplex)'],
+            ['Protocol', 'Regular HTTP', 'Long-lived HTTP stream', 'Upgraded `ws://` / `wss://` TCP'],
+            ['Auto-reconnect', 'Manual timer', 'Built-in (`Last-Event-ID`)', 'Manual backoff + retry logic'],
+            ['Auth headers', 'Standard `Authorization`', 'Cookies or `fetch` stream', 'Upgrade cookie or first-frame auth'],
+            ['Best use case', 'Slow dashboards (15–60s)', 'Feeds, alerts, live logs, streaming', 'Chat, whiteboards, games'],
           ],
         },
       },
       {
-        heading: 'Treating incoming WebSocket frames as untrusted JSON',
+        heading: 'Building an Authenticated SSE Stream with Team-Scoped Replay',
         body: [
-          "The WebSocket transport only delivers raw message frames via message events; it does not enforce your data schema, ordering, or delivery guarantees. Bugs, proxy issues, or hostile clients can send truncated JSON like '{', string numbers like 'bad', or floating-point sequence values like 1.5.",
-          "Wrap JSON.parse(event.data) in try/catch so a corrupt frame cannot crash the listener. Next, validate fields before updating any state or calling UI callbacks: verify Number.isInteger(tick?.seq) and Number.isFinite(tick.price). Note that Number.isFinite('bad') returns false (unlike global isFinite), and Number.isInteger(1.5) returns false.",
+          'An SSE response keeps one HTTP connection open and writes plain UTF-8 text blocks separated by a blank line (`\\n\\n`). Set `Content-Type: text/event-stream; charset=utf-8`, `Cache-Control: no-cache, no-transform`, and `X-Accel-Buffering: no` (which stops proxies like nginx from buffering chunks), then call `res.flushHeaders()` so the client receives the open stream immediately.',
+          'Each event block may carry `id:`, `event:`, and `data:` lines followed by `\\n\\n`. Notice the superpower of `id:`: if Wi-Fi drops, the client reconnects sending the `Last-Event-ID` header. When replaying missed events, **ALWAYS filter by both `evt.teamId === req.user.teamId` and `evt.id > lastId`**. Replaying events globally by ID alone is a classic data-leak vulnerability that hands another team\'s private alerts to anyone spoofing `Last-Event-ID: 1`!',
+          'Watch the authentication nuance too: the browser\'s native `EventSource` API cannot attach custom `Authorization: Bearer` headers. Teams either authenticate SSE via `HttpOnly` cookies (same-origin or credentialed CORS) or use `fetch()` with a `ReadableStream` reader—never stash a long-lived JWT in a `?token=` URL query parameter, which leaks into server logs and browser history.',
         ],
         code: {
-          label: 'Defensive parsing and type validation',
+          label: 'sse-stream.js',
           language: 'js',
-          source: `let tick
-try {
-  tick = JSON.parse(event.data)
-} catch {
-  return
-}
-if (!Number.isInteger(tick?.seq) || tick.seq <= last ||
-    !Number.isFinite(tick.price)) {
-  return
-}`,
+          source: [
+            '// In-memory event log & subscriber set for classroom demo (use Redis Pub/Sub in multi-node prod)',
+            'export function attachSseRoute(router, { eventLog, subscribers, requireAuth }) {',
+            '  router.get(\'/events\', requireAuth, (req, res) => {',
+            '    res.setHeader(\'Content-Type\', \'text/event-stream; charset=utf-8\')',
+            '    res.setHeader(\'Cache-Control\', \'no-cache, no-transform\')',
+            '    res.setHeader(\'Connection\', \'keep-alive\')',
+            '    res.setHeader(\'X-Accel-Buffering\', \'no\')',
+            '    res.flushHeaders()',
+            '',
+            '    const send = (evt) => {',
+            '      res.write(`id: ${evt.id}\\nevent: ${evt.type}\\ndata: ${JSON.stringify(evt.payload)}\\n\\n`)',
+            '    }',
+            '',
+            '    // Team-scoped Last-Event-ID replay (never replay another team\'s events!)',
+            '    const rawLastId = req.get(\'Last-Event-ID\')',
+            '    if (rawLastId && /^\\d+$/.test(rawLastId)) {',
+            '      const lastId = Number(rawLastId)',
+            '      for (const evt of eventLog) {',
+            '        if (evt.teamId === req.user.teamId && evt.id > lastId) send(evt)',
+            '      }',
+            '    }',
+            '',
+            '    const client = { teamId: req.user.teamId, send }',
+            '    subscribers.add(client)',
+            '    const heartbeat = setInterval(() => res.write(\': keepalive\\n\\n\'), 25_000)',
+            '',
+            '    res.on(\'close\', () => {',
+            '      clearInterval(heartbeat)',
+            '      subscribers.delete(client)',
+            '    })',
+            '  })',
+            '}',
+          ].join('\n'),
           explanation:
-            'Because tick?.seq uses optional chaining, even JSON literals like null or 42 safely fail the Number.isInteger check without throwing a TypeError.',
+            'Comment lines starting with `:` (`: keepalive\\n\\n`) are ignored by SSE clients while keeping proxies and load balancers from closing idle streams. Always clean up both timers and subscriber entries on `res.on(\'close\')`!',
         },
       },
       {
-        heading: 'Monotonic sequence deduplication and acknowledgments',
+        heading: 'WebSockets: Validation, Monotonic `seq` Dedup & Safe ACKs',
         body: [
-          "When networks hiccup and reconnect, servers routinely replay recently sent events. Without deduplication, a live price ticker shows the same tick twice or jumps backward in time.",
-          "Keep a private closure variable let last = 0 inside attach(socket, onTick). Accept a tick only when tick.seq > last (starting valid sequences at 1 or higher). Critically, advance last = tick.seq ONLY after validation succeeds—so a malformed message like { seq: 4, price: 'bad' } never burns sequence 4 and never blocks a later valid seq 2.",
-          "After notifying onTick(tick), send back JSON.stringify({ ack: last }) so the server knows which sequence arrived. That lets the server resume smoothly after reconnects or send a fresh snapshot when a gap grows too large.",
+          'With WebSockets (commonly the `ws` package in Node), the connection stays open as a full-duplex message pipe after one HTTP upgrade handshake. Treat every incoming `message` frame just like an untrusted HTTP body: parse JSON inside `try/catch` (malformed JSON must never crash the server!) and validate shape and size with Zod.',
+          'Networks retry packets when acknowledgements vanish, so clients attach a strictly increasing sequence number (`seq`: `1`, `2`, `3`...) to each outbound action. On the server, track `lastSeq` per connection/client: if `msg.seq <= lastSeq`, **do not process the action a second time**—simply re-acknowledge it so the client stops retrying! That keeps retries idempotent.',
+          'Before writing back `{ ack: msg.seq }`, always check `socket.readyState === 1` (`WebSocket.OPEN`). A socket can flip to `CLOSING` (`2`) or `CLOSED` (`3`) mid-`await`, and calling `socket.send()` blindly throws or silently drops data. Tear down listeners, heartbeats, and maps when `close` fires.',
         ],
-        points: [
-          'Keep last inside attach(...) so two independent attachments never overwrite each other.',
-          'Advance last strictly after both JSON parsing and field validation pass.',
-          'A valid price of 0 passes Number.isFinite(0) === true—never write if (!tick.price)!',
-        ],
+        code: {
+          label: 'ws-handler.js',
+          language: 'js',
+          source: [
+            'import { z } from \'zod\'',
+            '',
+            'const frameSchema = z.object({',
+            '  seq: z.number().int().positive(),',
+            '  type: z.literal(\'chat.post\'),',
+            '  text: z.string().trim().min(1).max(500),',
+            '}).strict()',
+            '',
+            'function sendJson(socket, obj) {',
+            '  // 1 === WebSocket.OPEN — never call send() on CONNECTING/CLOSING/CLOSED',
+            '  if (socket.readyState === 1) {',
+            '    socket.send(JSON.stringify(obj))',
+            '  }',
+            '}',
+            '',
+            'export function handleSocket(socket, { onMessageSaved, onDisconnect }) {',
+            '  let lastSeq = 0',
+            '',
+            '  const handleMessage = (rawBuffer) => {',
+            '    let parsedJson',
+            '    try {',
+            '      parsedJson = JSON.parse(rawBuffer.toString(\'utf8\'))',
+            '    } catch {',
+            '      return sendJson(socket, { error: \'Invalid JSON frame\' })',
+            '    }',
+            '    const parsed = frameSchema.safeParse(parsedJson)',
+            '    if (!parsed.success) {',
+            '      return sendJson(socket, { error: \'Invalid message schema\' })',
+            '    }',
+            '    const { seq, text } = parsed.data',
+            '    if (seq <= lastSeq) {',
+            '      // Duplicate retry — re-ack without double-saving',
+            '      return sendJson(socket, { ack: seq })',
+            '    }',
+            '    lastSeq = seq',
+            '    onMessageSaved(text)',
+            '    return sendJson(socket, { ack: seq })',
+            '  }',
+            '',
+            '  const handleClose = () => {',
+            '    socket.off(\'message\', handleMessage)',
+            '    socket.off(\'close\', handleClose)',
+            '    onDisconnect()',
+            '  }',
+            '',
+            '  socket.on(\'message\', handleMessage)',
+            '  socket.on(\'close\', handleClose)',
+            '}',
+          ].join('\n'),
+          explanation:
+            'Named handler references let `handleClose` call `socket.off(...)` cleanly, preventing lingering closures from pinning disconnected user objects in memory.',
+        },
       },
       {
-        heading: 'Checking readyState and detaching without closing shared sockets',
+        heading: 'How Real-Time Stays Light on the Node Event Loop',
         body: [
-          "Calling socket.send() on a closing or closed WebSocket throws errors or silently drops data. Standard WebSocket readyState values are 0 (CONNECTING), 1 (OPEN), 2 (CLOSING), and 3 (CLOSED). Guard every outgoing ack with if (socket.readyState === 1).",
-          "Equally important is ownership during cleanup. One WebSocket connection is often shared by several UI widgets on the same page. Returning () => socket.removeEventListener('message', receive) cleanly unsubscribes this single consumer using the exact same function reference, without calling socket.close() and breaking unrelated widgets. In production, also enforce origin checks on upgrade, authenticated subscriptions, heartbeats, and bounded send buffers.",
+          'A common worry is: *"If 2,000 browsers keep SSE streams open simultaneously, won\'t my Node server freeze?"* No! Because open TCP sockets wait passively in the operating system\'s I/O multiplexer (epoll/kqueue) until bytes arrive. While no events are firing, Node\'s event loop keeps serving regular API requests at full speed.',
+          'What *does* hurt a real-time server is **forgetting cleanup** (dead clients piled up in a `Set` plus orphaned `setInterval` timers) or **blocking CPU** inside a broadcast loop (like calling `JSON.stringify` on a huge array 2,000 times instead of stringifying once and sending the string to every subscriber).',
+        ],
+        points: [
+          'Serialize broadcast JSON **once** per event before looping over matching team subscribers.',
+          'Verify authentication and team membership *before* subscribing a socket or sending replayed frames.',
+          'When scaling past one Node process, share broadcasts across instances with Redis Pub/Sub or a message broker.',
         ],
       },
     ],
     workedExample: {
-      title: 'Bridge a deduplicating WebSocket price ticker',
+      title: 'Team-Scoped SSE Broadcaster with Replay and Clean Disconnect',
       scenario:
-        "A ticker attaches to a WebSocket-style EventTarget carrying JSON { seq, price } messages. The starter forwards invalid or duplicate ticks, never sends { ack: seq }, and returns a no-op cleanup. Implement attach(socket, onTick) to match the contract.",
+        'A monitoring dashboard streams incident alerts to members of Team A without ever leaking Team B\'s alerts. When a client disconnects for 5 seconds and reconnects with `Last-Event-ID: 1`, it catches up cleanly.',
       steps: [
         {
-          label: 'Store per-attachment sequence state',
+          label: 'Format each frame strictly as SSE wire text',
           detail:
-            'Declare let last = 0 inside attach so each consumer tracks its own accepted watermark starting before seq 1.',
-          code: `export function attach(socket, onTick) {
-  let last = 0`,
-          language: 'js',
+            'End every message with a blank line (`\\n\\n`); missing even one newline leaves the browser buffering forever!',
+          code: 'id: 2\\nevent: incident\\ndata: {"title":"DB CPU high"}\\n\\n',
+          language: 'text',
         },
         {
-          label: 'Parse and validate strictly before advancing last',
+          label: 'Filter replay AND live broadcasts by `teamId`',
           detail:
-            'Ignore malformed JSON, non-integer seq, seq <= last, and non-finite prices so bad frames never consume sequence numbers.',
-          code: `let tick
-try { tick = JSON.parse(event.data) } catch { return }
-if (!Number.isInteger(tick?.seq) || tick.seq <= last ||
-    !Number.isFinite(tick.price)) return
-last = tick.seq`,
-          language: 'js',
+            'Check `client.teamId === evt.teamId` on both historical replay and live pushes.',
         },
         {
-          label: 'Emit the tick and ack only while open',
+          label: 'Clean up timer + subscriber set on `res.on(\'close\')`',
           detail:
-            'Forward the validated tick to onTick, then send { ack: last } only when socket.readyState === 1 (OPEN).',
-          code: `onTick(tick)
-if (socket.readyState === 1) {
-  socket.send(JSON.stringify({ ack: last }))
-}`,
-          language: 'js',
-        },
-        {
-          label: 'Remove the listener on cleanup without closing the socket',
-          detail:
-            'Return a disposer referencing the exact receive handler so other consumers keep working.',
-          code: `return () => socket.removeEventListener('message', receive)`,
-          language: 'js',
+            'Simulate disconnect by destroying the response stream and verify `subscribers.size` returns to `0`.',
         },
       ],
       solution: {
-        label: 'Complete resilient WebSocket adapter',
+        label: 'sse-broadcaster.js',
         language: 'js',
-        source: `export function attach(socket, onTick) {
-  let last = 0
-
-  function receive(event) {
-    let tick
-    try {
-      tick = JSON.parse(event.data)
-    } catch {
-      return
-    }
-    if (!Number.isInteger(tick?.seq) || tick.seq <= last ||
-        !Number.isFinite(tick.price)) {
-      return
-    }
-    last = tick.seq
-    onTick(tick)
-    if (socket.readyState === 1) {
-      socket.send(JSON.stringify({ ack: last }))
-    }
-  }
-
-  socket.addEventListener('message', receive)
-  return () => socket.removeEventListener('message', receive)
-}`,
+        source: [
+          'export function createEventHub() {',
+          '  let nextId = 1',
+          '  const eventLog = []',
+          '  const subscribers = new Set()',
+          '',
+          '  function publish(teamId, type, payload) {',
+          '    const evt = { id: nextId++, teamId, type, payload }',
+          '    eventLog.push(evt)',
+          '    if (eventLog.length > 200) eventLog.shift() // Bound classroom ring buffer',
+          '',
+          '    // Format once, fan out only to subscribers in the matching team',
+          '    const frame = `id: ${evt.id}\\nevent: ${evt.type}\\ndata: ${JSON.stringify(evt.payload)}\\n\\n`',
+          '    for (const sub of subscribers) {',
+          '      if (sub.teamId === teamId) sub.res.write(frame)',
+          '    }',
+          '    return evt',
+          '  }',
+          '',
+          '  function subscribe(req, res, teamId) {',
+          '    res.setHeader(\'Content-Type\', \'text/event-stream; charset=utf-8\')',
+          '    res.setHeader(\'Cache-Control\', \'no-cache, no-transform\')',
+          '    res.setHeader(\'X-Accel-Buffering\', \'no\')',
+          '    res.flushHeaders()',
+          '',
+          '    const lastRaw = req.get(\'Last-Event-ID\')',
+          '    if (lastRaw && /^\\d+$/.test(lastRaw)) {',
+          '      const lastId = Number(lastRaw)',
+          '      for (const evt of eventLog) {',
+          '        if (evt.teamId === teamId && evt.id > lastId) {',
+          '          res.write(`id: ${evt.id}\\nevent: ${evt.type}\\ndata: ${JSON.stringify(evt.payload)}\\n\\n`)',
+          '        }',
+          '      }',
+          '    }',
+          '',
+          '    const sub = { teamId, res }',
+          '    subscribers.add(sub)',
+          '    const heartbeat = setInterval(() => res.write(\': ping\\n\\n\'), 25_000)',
+          '    res.on(\'close\', () => {',
+          '      clearInterval(heartbeat)',
+          '      subscribers.delete(sub)',
+          '    })',
+          '  }',
+          '',
+          '  return { publish, subscribe, count: () => subscribers.size }',
+          '}',
+        ].join('\n'),
       },
       result:
-        'Sequence [1, 3, 3, 2, 7] delivers and acks only [1, 3, 7]. Malformed JSON, string prices, and float seqs are ignored without advancing last (so a subsequent valid seq 2 with price 0 still arrives). Setting readyState = 3 suppresses sends, and calling dispose() stops future callbacks while leaving the socket open.',
+        'Reconnecting with `Last-Event-ID: 1` replays only missed events belonging to the caller\'s `teamId`, live events fan out in one pre-serialized string write, and closing the tab drops `count()` back to `0`.',
     },
     mistakes: [
       {
-        title: 'Using truthiness (!tick.price) instead of Number.isFinite',
-        why: 'A valid numeric price of 0 is falsy in JavaScript, so !tick.price wrongly discards it, while "bad" is truthy and sneaks through.',
-        wrong: `if (!tick.seq || !tick.price) return`,
-        right: `if (!Number.isInteger(tick?.seq) || tick.seq <= last ||
-    !Number.isFinite(tick.price)) return`,
+        title: 'Replaying Last-Event-ID events without checking teamId',
+        why: 'Any logged-in user can spoof `Last-Event-ID: 0` and read another company\'s historical notifications.',
         language: 'js',
-        fix: 'Validate exact numeric types with Number.isInteger and Number.isFinite.',
+        wrong: 'eventLog.filter((e) => e.id > lastId)',
+        right: 'eventLog.filter((e) => e.teamId === req.user.teamId && e.id > lastId)',
+        fix: 'Scope both SSE replay and live fan-out strictly to the authenticated user\'s team or workspace.',
       },
       {
-        title: 'Sending acknowledgments without checking readyState',
-        why: 'Calling send() while CONNECTING (0), CLOSING (2), or CLOSED (3) throws or drops outgoing messages.',
-        wrong: `socket.send(JSON.stringify({ ack: last }))`,
-        right: `if (socket.readyState === 1) {
-  socket.send(JSON.stringify({ ack: last }))
-}`,
+        title: 'Calling socket.send() without checking readyState === 1',
+        why: 'Sending on a `CLOSING` or `CLOSED` WebSocket after an async call causes errors or lost acknowledgements.',
         language: 'js',
-        fix: 'Check socket.readyState === 1 (WebSocket.OPEN) before every send call.',
+        wrong: 'socket.send(JSON.stringify({ ack: seq }))',
+        right: 'if (socket.readyState === 1) socket.send(JSON.stringify({ ack: seq }))',
+        fix: 'Always guard writes with `socket.readyState === 1` (`WebSocket.OPEN`).',
       },
       {
-        title: 'Calling socket.close() inside a single consumer cleanup',
-        why: 'If multiple components share one WebSocket, closing the socket disconnects every other listener on the page.',
-        wrong: `return () => socket.close()`,
-        right: `return () => socket.removeEventListener('message', receive)`,
+        title: 'Forgetting the trailing blank line or close cleanup in SSE',
+        why: 'Missing `\\n\\n` causes browsers never to dispatch the event, and omitting `res.on(\'close\')` leaks timers and dead sockets indefinitely.',
         language: 'js',
-        fix: 'Detach only this consumer\'s listener; let the socket owner decide when to close the connection.',
+        wrong: 'res.write(`data: ${JSON.stringify(evt)}\\n`)',
+        right: 'res.write(`data: ${JSON.stringify(evt)}\\n\\n`)\nres.on(\'close\', () => { clearInterval(hb); subs.delete(sub) })',
+        fix: 'Terminate every SSE event with `\\n\\n` and clear intervals + subscriber refs inside `res.on(\'close\')`.',
       },
     ],
     recap: [
-      'Use WebSockets for bidirectional low-latency frames; use SSE when only the server pushes updates.',
-      'Always catch JSON.parse errors and validate field types with Number.isInteger and Number.isFinite.',
-      'Track a private monotonic watermark (last) and advance it only after validation succeeds.',
-      'Check socket.readyState === 1 before sending { ack: last }.',
-      'Cleanup removes the exact listener reference rather than closing a potentially shared socket.',
+      'Choose polling for slow dashboards, SSE for one-way server-to-browser streams, and WebSockets for true bidirectional messaging.',
+      'SSE needs `text/event-stream`, `Cache-Control: no-cache`, `flushHeaders()`, and `\\n\\n` after every event frame.',
+      'Always scope `Last-Event-ID` replay by tenant/team ID and clean up timers + subscribers in `res.on(\'close\')`.',
+      'Parse WebSocket JSON safely, validate with Zod, deduplicate retries using monotonic `seq`, and ack only when `readyState === 1`.',
+      'Detach socket listeners on `close` and serialize broadcast JSON once per event to keep Node\'s event loop responsive.',
     ],
     tasks: [
       {
-        title: 'Test sequence deduplication and invalid-frame isolation',
+        title: 'Test monotonic seq deduplication on a fake WebSocket',
         prompt:
-          'Create an in-memory EventTarget mock socket, dispatch valid, duplicate, out-of-order, and malformed frames, and inspect seen ticks and sent acks.',
+          'Write a small `node:test` script passing a fake `EventEmitter` socket into `handleSocket` to prove duplicate `seq` numbers are acknowledged without saving twice, and `readyState: 3` skips sending.',
         steps: [
-          'Create a mock EventTarget with readyState: 1 and a send handler that pushes JSON.parse(msg) to acks.',
-          'Emit malformed "{", { seq: 4, price: "bad" }, and { seq: 1.5, price: 2 }.',
-          'Emit { seq: 1, price: 15 }, { seq: 1, price: 17 }, { seq: 3, price: 0 }, { seq: 2, price: 18 }.',
-          'Confirm only seq 1 and seq 3 (price 0) appear in seen and acks.',
+          'Extend `EventEmitter` with `readyState = 1` and a `sent = []` array inside `send(raw)`.',
+          'Emit `{ seq: 1, type: \'chat.post\', text: \'Hello\' }` twice and verify `saved.length === 1` while `sent` contains two `{ ack: 1 }` replies.',
+          'Set `readyState = 3` (`CLOSED`), emit `seq: 2`, and confirm `send` is not called.',
+          'Emit `close` and confirm listeners were detached (`listenerCount(\'message\') === 0`).',
         ],
-        expected: 'seen equals [{ seq: 1, price: 15 }, { seq: 3, price: 0 }] and acks equals [{ ack: 1 }, { ack: 3 }].',
+        expected:
+          'Duplicate `seq: 1` saves once and acks twice, closed socket suppresses writes, and `close` tears down all listeners cleanly.',
         reference: {
-          label: 'Mock WebSocket verification harness',
+          label: 'ws-handler.test.js',
           language: 'js',
-          source: `import { attach } from './wsBridge.js'
-
-const seen = []
-const acks = []
-const socket = Object.assign(new EventTarget(), {
-  readyState: 1,
-  send: msg => acks.push(JSON.parse(msg)),
-})
-const emit = raw => socket.dispatchEvent(new MessageEvent('message', { data: raw }))
-const dispose = attach(socket, t => seen.push(t))
-
-emit('{')
-emit(JSON.stringify({ seq: 4, price: 'bad' }))
-emit(JSON.stringify({ seq: 1.5, price: 2 }))
-for (const x of [{ seq: 1, price: 15 }, { seq: 1, price: 17 }, { seq: 3, price: 0 }, { seq: 2, price: 18 }]) {
-  emit(JSON.stringify(x))
-}
-dispose()
-console.log({ seen, acks })`,
-          note: 'In browsers, real WebSocket instances use WebSocket.OPEN (numeric value 1).',
-        },
-      },
-      {
-        title: 'Verify closed-socket suppression and post-dispose silence',
-        prompt:
-          'Confirm that setting readyState = 3 suppresses outgoing acks, and calling dispose() stops subsequent ticks from reaching onTick.',
-        steps: [
-          'Attach to a mock socket and set socket.readyState = 3.',
-          'Dispatch { seq: 1, price: 1 } and verify acks remains empty.',
-          'Call dispose(), then dispatch { seq: 2, price: 4 }.',
-          'Verify seen did not grow after dispose().',
-        ],
-        expected: 'acks.length === 0 and seen contains only the tick emitted before dispose().',
-        reference: {
-          label: 'Lifecycle guard check',
-          language: 'js',
-          source: `socket.readyState = 3
-emit(JSON.stringify({ seq: 1, price: 1 }))
-const beforeDispose = seen.length
-dispose()
-emit(JSON.stringify({ seq: 2, price: 4 }))
-console.log({ acksCount: acks.length, grewAfterDispose: seen.length !== beforeDispose })`,
-          note: 'In production apps, pair reconnect logic with exponential backoff and server-side sequence resync.',
+          source: [
+            'import { it } from \'node:test\'',
+            'import assert from \'node:assert/strict\'',
+            'import { EventEmitter } from \'node:events\'',
+            'import { handleSocket } from \'./ws-handler.js\'',
+            '',
+            'it(\'deduplicates seq, guards readyState, and tears down listeners\', () => {',
+            '  const socket = new EventEmitter()',
+            '  socket.readyState = 1',
+            '  const sent = []',
+            '  const saved = []',
+            '  socket.send = (s) => sent.push(JSON.parse(s))',
+            '  handleSocket(socket, { onMessageSaved: (t) => saved.push(t), onDisconnect: () => {} })',
+            '',
+            '  const frame = Buffer.from(JSON.stringify({ seq: 1, type: \'chat.post\', text: \'Hello\' }))',
+            '  socket.emit(\'message\', frame)',
+            '  socket.emit(\'message\', frame)',
+            '  assert.deepEqual(saved, [\'Hello\'])',
+            '  assert.deepEqual(sent, [{ ack: 1 }, { ack: 1 }])',
+            '',
+            '  socket.readyState = 3',
+            '  socket.emit(\'message\', Buffer.from(JSON.stringify({ seq: 2, type: \'chat.post\', text: \'Drop\' })))',
+            '  assert.equal(sent.length, 2)',
+            '',
+            '  socket.emit(\'close\')',
+            '  assert.equal(socket.listenerCount(\'message\'), 0)',
+            '})',
+          ].join('\n'),
+          note: 'Testing sockets with a tiny `EventEmitter` fake verifies every tricky edge case in under 2 milliseconds!',
         },
       },
     ],
     questions: [
       {
-        question: 'Which transport lets the client send { ack: seq } back over the exact same connection?',
-        options: [
-          'EventSource (Server-Sent Events)',
-          'WebSocket',
-          'A static JSON file served over GET',
-          'HTTP Cache-Control: no-cache',
-        ],
+        question: 'You are building a live deployment log viewer where the server pushes new lines to the browser and the user rarely sends anything back. What is the best default transport?',
+        options: ['WebSockets with binary protobufs', 'Server-Sent Events (SSE)', 'Short polling every 100ms', 'Reloading the entire HTML page'],
         correct: 1,
         explanation:
-          'WebSockets are full-duplex (bidirectional). EventSource receives a server-to-client HTTP stream only, so acknowledgments from the browser would require a separate HTTP request.',
+          'Log streaming is strictly server-to-client over standard HTTP. SSE handles that natively with built-in reconnection (`Last-Event-ID`) and far less complexity than WebSockets.',
       },
       {
-        question: 'Why must last = tick.seq happen AFTER validating seq and price?',
+        question: 'When a WebSocket client sends `seq: 4` a second time because the first `{ ack: 4 }` got lost on flaky Wi-Fi, what should the server do?',
         options: [
-          'So malformed messages like { seq: 4, price: "bad" } cannot consume sequence numbers and drop later valid ticks',
-          'Because JSON.parse resets last back to 0 on every call',
-          'Because EventTarget forbids updating numbers before dispatching events',
-          'So float sequence numbers like 1.5 get rounded down to 1 automatically',
+          'Save the message a second time and close the socket.',
+          'Ignore it completely and never reply.',
+          'Skip re-saving the duplicate action and send `{ ack: 4 }` again (if `readyState === 1`).',
+          'Reset `lastSeq` back to `0`.',
+        ],
+        correct: 2,
+        explanation:
+          'Re-acknowledging without re-executing makes retries idempotent: the database avoids duplicate records and the client stops retrying.',
+      },
+      {
+        question: 'What happens if an SSE endpoint replays `eventLog.filter((evt) => evt.id > lastId)` without filtering by `teamId`?',
+        options: [
+          'A user can spoof `Last-Event-ID` to read other teams\' private events (cross-tenant data leak).',
+          'Browsers automatically encrypt the mismatched events.',
+          'The heartbeat stops firing.',
+          'Nothing—`eventLog` is cleared on every HTTP request.',
         ],
         correct: 0,
         explanation:
-          'Advancing the watermark before validation lets one corrupt frame skip ahead and silently discard valid messages with lower sequence numbers.',
-      },
-      {
-        question: 'Why should attach return () => socket.removeEventListener("message", receive) instead of socket.close()?',
-        options: [
-          'socket.close() only works when readyState is 3',
-          'Other components may share the same socket, so removing one consumer should not disconnect them',
-          'removeEventListener automatically sends a final { ack } frame',
-          'JavaScript garbage collects sockets only after close() throws',
-        ],
-        correct: 1,
-        explanation:
-          'Detaching a consumer and closing a transport connection are different ownership decisions. Removing the exact listener cleanly unsubscribes one widget while keeping shared connections alive.',
+          'Replaying by numeric ID alone ignores authorization boundaries, turning `Last-Event-ID` into a real-time IDOR vulnerability.',
       },
     ],
-    nextPreview:
-      'Now that your backend security and real-time code behave cleanly locally, Day 75 introduces automated CI pipelines with GitHub Actions and YAML so every pull request is checked before merge.',
     xray: 'loop',
     xrayNote:
-      'Run Nested jobs in the event loop x-ray to watch discrete callbacks fire independently across turns—just like incoming WebSocket message events sharing a private closure variable.',
+      'Open the Event Loop X-Ray to see why idle SSE and WebSocket connections wait quietly in OS I/O callbacks without blocking other incoming HTTP requests—as long as listeners and intervals are cleaned up on `close`.',
+    nextPreview:
+      'Day 75 packages your app into repeatable containers with Docker and Docker Compose, and automates lint, test, build, and image checks on every pull request with GitHub Actions.',
   },
   {
     day: 75,
-    title: 'CI pipelines with GitHub Actions & YAML',
-    kind: 'Concept',
-    topics: ['YAML syntax & indentation', 'Pull-request triggers', 'Least-privilege permissions', 'Fail-fast step ordering'],
-    minutes: 25,
+    title: 'Docker, Docker Compose & CI with GitHub Actions',
+    kind: 'Foundation',
+    topics: [
+      'Images vs containers ("works on my machine")',
+      'Minimal non-root Dockerfile and .dockerignore',
+      'docker-compose.yml DNS, volumes, healthchecks',
+      'YAML basics and 127.0.0.1 port bindings',
+      'GitHub Actions PR workflow',
+    ],
+    minutes: 35,
     overview:
-      "Manual 'works on my machine' checks fail the moment a team grows. Continuous Integration (CI) automatically tests every proposed change on a clean virtual machine before it reaches main. In this lesson, you will read and write GitHub Actions YAML, target pull requests properly, apply least-privilege permissions, and order steps so broken tests always block builds and Docker images.",
+      '"Weird, it works on my machine!" happens because your laptop runs Node 22 on macOS with a local MongoDB 7, while a teammate or cloud server runs something slightly different. Docker fixes that by shipping your app together with its exact Node runtime and dependencies inside a portable container. Then GitHub Actions runs your lint, test, build, and Docker build automatically on every pull request so broken code never sneaks onto `main`.',
     objectives: [
-      'Write valid GitHub Actions YAML using 2-space indentation, mappings, and sequences.',
-      'Explain why on.pull_request.branches: [main] filters the PR target (base) branch rather than the feature branch.',
-      'Apply least-privilege permissions (contents: read) and clean ephemeral runner prerequisites.',
-      'Order pipeline steps fail-fast so install or test failures stop downstream build and image steps.',
+      'Explain the difference between a Docker image and a running container, and why layer ordering speeds up builds.',
+      'Write a minimal production `Dockerfile` (non-root user, `npm ci --omit=dev`) and a matching `.dockerignore`.',
+      'Configure `docker-compose.yml` using internal service DNS, named volumes, `healthcheck` + `condition: service_healthy`, and `127.0.0.1` port binding.',
+      'Read basic YAML safely and write a least-privilege GitHub Actions pull-request workflow (`contents: read`).',
     ],
     prerequisites:
-      'Basic Git branch/pull-request workflow, npm scripts (ci, lint, test, build), and conceptual familiarity with Docker builds.',
+      'Familiarity with `package.json` scripts, `npm ci`, `.env` files, and Day 73\'s `npm test`.',
     sections: [
       {
-        heading: 'YAML basics and indentation rules',
+        heading: 'Images vs Containers (Ending "Works on My Machine")',
         body: [
-          "GitHub Actions workflows live in .github/workflows/*.yml and are written in YAML—a human-friendly data format where whitespace defines hierarchy. Always indent with spaces (2 spaces per level), never tabs. A single misaligned space can silently nest a key inside the wrong parent or fail parsing completely.",
-          "Three building blocks cover nearly every workflow file: mappings (key: value pairs), sequences (- item list entries), and inline lists ([main]). Strings usually need no quotes unless they contain special characters like colons or start with symbols.",
-        ],
-        code: {
-          label: 'YAML structure anatomy',
-          language: 'yaml',
-          source: `name: Review                # mapping: string value
-on:
-  pull_request:             # nested mapping under "on"
-    branches: [main]        # inline sequence (list)
-permissions:
-  contents: read            # least-privilege token scope
-jobs:
-  checks:
-    runs-on: ubuntu-latest  # clean ephemeral VM per run
-    steps:                  # block sequence of step mappings
-      - uses: actions/checkout@v4`,
-          explanation:
-            'Every list item under steps begins with a hyphen (-) and a space. Properties like with: or run: belonging to that step align under the key name, two spaces past the hyphen.',
-        },
-      },
-      {
-        heading: 'Pull-request triggers target the base branch',
-        body: [
-          "A common beginner mistake is reading on.pull_request.branches: [main] as 'only run for branches named main.' That is backwards! For pull_request events, branches filters the BASE (target) branch the PR wants to merge INTO—not the head (source) branch holding your new commits.",
-          "So branches: [main] runs automatically for feature/login, fix/cors-typo, or any contributor branch opening a PR targeting main, while skipping PRs targeting unrelated branches like docs. By contrast, a push trigger runs only AFTER code is already merged—too late to block broken commits.",
-        ],
-        table: {
-          columns: ['PR opened', 'Matches branches: [main]?', 'Why'],
-          rows: [
-            ['feature/auth -> main', 'Yes (runs)', 'Target/base branch is main'],
-            ['fix/rate-limit -> main', 'Yes (runs)', 'Target/base branch is main'],
-            ['typo -> docs', 'No (skipped)', 'Target/base branch is docs, not main'],
-          ],
-        },
-      },
-      {
-        heading: 'Least privilege and clean runner prerequisites',
-        body: [
-          "Every workflow receives an automatic GITHUB_TOKEN. Declaring permissions: contents: read at the workflow or job level enforces least privilege: the job can check out source code, yet cannot push commits, close issues, or publish releases if a dependency or script is compromised.",
-          "Each job starts on a brand-new, empty ubuntu-latest runner. Your steps must build prerequisites in strict order before running checks: actions/checkout@v4 fetches repository files, actions/setup-node@v4 installs Node 24, and npm ci performs a clean, deterministic install directly from package-lock.json (failing immediately if package.json and lockfile drifted—unlike npm install).",
+          'Think of a **Docker image** like a baked recipe or read-only snapshot: it bundles Linux base libraries, a pinned Node version (`node:22-alpine`), your production `node_modules`, and your app code. A **container** is one running instance created from that image—just like a running process created from a program on disk. You can launch five identical containers from one image, delete one, and launch a fresh copy in a second.',
+          'Crucially, containers are **ephemeral** by default: when you destroy a database container, everything written inside its temporary filesystem vanishes unless you attach a **named volume** that persists on the host outside the container lifecycle.',
         ],
         points: [
-          'Prefer npm ci over npm install in CI for reproducible builds that respect the exact lockfile.',
-          'Pin third-party actions to full commit SHAs in high-security production repositories.',
-          'Keep secrets out of untrusted pull-request jobs, especially when accepting forks (avoid pull_request_target misuse).',
+          '**Image**: immutable, layered blueprint built with `docker build`.',
+          '**Container**: live, isolated process launched from an image with `docker run` or Compose.',
+          '**Layer cache**: unchanged `Dockerfile` instructions are reused instantly—so copy `package*.json` *before* copying `src/`!',
         ],
+        code: {
+          label: 'docker-basics.sh',
+          language: 'bash',
+          source: [
+            '# Build an image tagged pulseboard-api:local from the current directory',
+            'docker build -t pulseboard-api:local .',
+            '',
+            '# Inspect images and running containers',
+            'docker images pulseboard-api',
+            'docker ps',
+          ].join('\n'),
+          explanation:
+            'Because `Dockerfile` pins `node:22-alpine` and runs `npm ci`, every laptop and CI runner gets the exact same runtime and locked dependency versions.',
+        },
       },
       {
-        heading: 'Fail-fast ordering: stop builds when tests fail',
+        heading: 'A Minimal Production `Dockerfile` and `.dockerignore`',
         body: [
-          "GitHub Actions executes steps sequentially and stops the job immediately on the first non-zero exit code (unless overridden). That gives you fail-fast protection—provided you put cheap validation gates BEFORE expensive packaging steps.",
-          "If a starter workflow runs npm run build before npm test, a broken PR wastes runner time building artifacts and falsely looks halfway healthy. Placing checkout -> setup-node -> npm ci -> npm run lint -> npm test -> npm run build -> docker build -t app . guarantees that a failed install skips lint and test, and a failed test skips both the production bundle and the Docker image build.",
+          'A good production `Dockerfile` is small, fast to rebuild, and safe if an attacker ever slips past an app bug. Copy `package.json` and `package-lock.json` first and run `npm ci --omit=dev` (never `npm install`, which may mutate versions!) so editing one line in `src/` reuses the cached dependency layer in under a second.',
+          'Second, **never run Node as `root` inside a container**. Official Node images already include a low-privilege user called `node`; switching with `USER node` shrinks the blast radius if an exploit occurs. Notice `npm ci` runs before `USER node` so `node_modules` stays readable by `node` and cannot be overwritten at runtime.',
+          'Always pair your `Dockerfile` with **`.dockerignore`**. Without it, `COPY . .` secretly drags your laptop\'s bloated `node_modules`, `.git` history, and—worst of all—your private **`.env` secrets** straight into the image layers!',
         ],
+        code: {
+          label: 'Dockerfile',
+          language: 'text',
+          source: [
+            'FROM node:22-alpine',
+            'WORKDIR /app',
+            'ENV NODE_ENV=production',
+            '',
+            '# Copy manifests first so npm ci stays cached when only src/ changes',
+            'COPY package.json package-lock.json ./',
+            'RUN npm ci --omit=dev',
+            '',
+            'COPY --chown=node:node src ./src',
+            'USER node',
+            '',
+            'EXPOSE 3000',
+            'CMD ["node", "src/server.js"]',
+          ].join('\n'),
+          explanation:
+            'If your project uses TypeScript or Vite, use a two-stage build (`FROM node:22-alpine AS builder` to compile, then copy only compiled output into the clean runtime stage).',
+        },
+      },
+      {
+        heading: 'Multi-Service `docker-compose.yml` (DNS, Volumes & Healthchecks)',
+        body: [
+          'Real apps need more than one container—say, your Express API plus MongoDB. **Docker Compose** describes all services in one YAML file and wires them onto a private virtual network automatically. Inside that network, `localhost` means "this container itself," NOT your database! Connect using the service name as DNS: `mongodb://mongo:27017/pulseboard`.',
+          'Start order matters too: even when the `mongo` container starts, MongoDB takes a couple seconds before accepting connections. Adding a `healthcheck` plus `depends_on: { mongo: { condition: service_healthy } }` makes Compose wait until MongoDB answers `ping` before launching `api`.',
+          'Notice the port binding **`127.0.0.1:27017:27017`** instead of plain `27017:27017`. Binding to `127.0.0.1` keeps the database reachable only from your own laptop—not exposed to everyone on your coffee shop Wi-Fi! (Classroom note: this local Compose MongoDB omits auth only on an isolated dev network; production MongoDB *always* enforces authentication, TLS, and private networking.)',
+        ],
+        code: {
+          label: 'docker-compose.yml',
+          language: 'yaml',
+          source: [
+            'services:',
+            '  mongo:',
+            '    image: mongo:7',
+            '    ports:',
+            '      - \'127.0.0.1:27017:27017\'',
+            '    volumes:',
+            '      - mongo_data:/data/db',
+            '    healthcheck:',
+            '      test: [\'CMD\', \'mongosh\', \'--quiet\', \'--eval\', \'db.adminCommand("ping").ok\']',
+            '      interval: 10s',
+            '      timeout: 5s',
+            '      retries: 5',
+            '',
+            '  api:',
+            '    build: .',
+            '    ports:',
+            '      - \'127.0.0.1:3000:3000\'',
+            '    environment:',
+            '      NODE_ENV: production',
+            '      PORT: \'3000\'',
+            '      MONGO_URI: mongodb://mongo:27017/pulseboard',
+            '      JWT_SECRET: ${JWT_SECRET}',
+            '    depends_on:',
+            '      mongo:',
+            '        condition: service_healthy',
+            '',
+            'volumes:',
+            '  mongo_data:',
+          ].join('\n'),
+          explanation:
+            'Modern Compose needs no top-level `version:` key. Put your fictional local `JWT_SECRET` in an untracked `.env` file alongside Compose so you never commit secrets to Git.',
+        },
+      },
+      {
+        heading: 'YAML Basics & GitHub Actions PR Workflow',
+        body: [
+          'YAML powers both Compose and GitHub Actions—and one tiny formatting rule prevents 90% of headaches: **always indent with 2 spaces, never tabs**. Key-value pairs use `key: value`, lists start with `- `, and quoting strings like `\'22\'` or `\'127.0.0.1:3000:3000\'` stops YAML from turning version numbers into floats or interpreting colons oddly.',
+          'Continuous Integration (CI) runs your quality checks automatically on a fresh Ubuntu machine every time someone opens or updates a pull request targeting `main`. Set **`permissions: contents: read`** at the top of the workflow (principle of least privilege—CI only needs to read your repo to test it, never push commits or modify secrets!).',
+          'The standard Node CI pipeline flows linearly: `checkout` → `setup-node` (with `cache: \'npm\'`) → `npm ci` → `npm run lint` → `npm test` → `npm run build` → `docker build`. If any step exits non-zero, the PR gets a red X before a human reviewer even opens the diff.',
+        ],
+        code: {
+          label: '.github/workflows/ci.yml',
+          language: 'yaml',
+          source: [
+            'name: CI',
+            '',
+            'on:',
+            '  pull_request:',
+            '    branches: [main]',
+            '',
+            'permissions:',
+            '  contents: read',
+            '',
+            'jobs:',
+            '  verify:',
+            '    runs-on: ubuntu-latest',
+            '    steps:',
+            '      - uses: actions/checkout@v4',
+            '      - uses: actions/setup-node@v4',
+            '        with:',
+            '          node-version: \'22\'',
+            '          cache: \'npm\'',
+            '      - run: npm ci',
+            '      - run: npm run lint',
+            '      - run: npm test',
+            '      - run: npm run build',
+            '      - run: docker build -t pulseboard-api:ci .',
+          ].join('\n'),
+          explanation:
+            'Every `npm` step works identically on a teammate\'s machine and on GitHub\'s clean Linux runner, and `docker build` catches missing files or broken `.dockerignore` rules before deployment day.',
+        },
       },
     ],
     workedExample: {
-      title: 'Repair a broken pull-request CI pipeline',
+      title: 'Adding `.dockerignore` and Verifying Your Full Local Compose Stack',
       scenario:
-        "The starter workflow triggers on push (skipping PRs), grants default token permissions, omits Node setup and npm ci, runs build before test, and never builds the Docker image. Repair it into a fail-fast PR pipeline targeting main.",
+        'Before opening a PR for PulseBoard\'s API container, you want to confirm no secrets leak into the Docker build context, Compose boots MongoDB before Node, and data survives container restarts.',
       steps: [
         {
-          label: 'Switch trigger to pull_request on main and restrict permissions',
+          label: 'Create `.dockerignore` excluding secrets and junk',
           detail:
-            'Run checks before merge against any PR targeting main, and scope GITHUB_TOKEN to contents: read.',
-          code: `name: Review
-on:
-  pull_request:
-    branches: [main]
-permissions:
-  contents: read`,
-          language: 'yaml',
+            'Ignore `node_modules`, `.git`, `.env`, `.env.*`, `coverage`, and `tests` so images stay lean and never embed local credentials.',
+          code: [
+            'node_modules',
+            '.git',
+            '.env',
+            '.env.*',
+            'coverage',
+            'tests',
+            'npm-debug.log',
+          ].join('\n'),
+          language: 'text',
         },
         {
-          label: 'Prepare the clean runner with checkout, Node 24, and npm ci',
+          label: 'Start Compose with a fictional local `JWT_SECRET`',
           detail:
-            'Fetch the repo, install Node 24 with actions/setup-node@v4, and install locked dependencies.',
-          code: `    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - run: npm ci`,
-          language: 'yaml',
+            'Generate a throwaway local secret using Node\'s `crypto.randomBytes` inside `.env` (never committed!), then run `docker compose up --build -d`.',
         },
         {
-          label: 'Run lint and test before any build step',
+          label: 'Verify DB persistence across `down` and `up`',
           detail:
-            'Fail fast on formatting/lint errors or broken tests so broken code never reaches packaging.',
-          code: `      - run: npm run lint
-      - run: npm test`,
-          language: 'yaml',
-        },
-        {
-          label: 'Package the app and Docker image last',
-          detail:
-            'Build only after lint and test pass, and keep each command in its own clear run step.',
-          code: `      - run: npm run build
-      - run: docker build -t app .`,
-          language: 'yaml',
+            'Stop and remove containers with `docker compose down` (without `-v`!), restart them, and confirm your test document is still in MongoDB inside `mongo_data`.',
         },
       ],
       solution: {
-        label: 'Complete repaired GitHub Actions workflow',
-        language: 'yaml',
-        source: `name: Review
-on:
-  pull_request:
-    branches: [main]
-permissions:
-  contents: read
-jobs:
-  checks:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - run: npm ci
-      - run: npm run lint
-      - run: npm test
-      - run: npm run build
-      - run: docker build -t app .`,
+        label: 'compose-verify.sh',
+        language: 'bash',
+        source: [
+          '# 1. Create an untracked local .env with a random 32-byte secret',
+          'node -e "console.log(\'JWT_SECRET=\' + require(\'node:crypto\').randomBytes(32).toString(\'base64url\'))" > .env',
+          '',
+          '# 2. Build and start mongo + api (api waits until mongo is healthy)',
+          'docker compose up --build -d',
+          'docker compose ps',
+          '',
+          '# 3. Confirm containers restart without losing mongo_data volume',
+          'docker compose down',
+          'docker compose up -d',
+        ].join('\n'),
       },
       result:
-        'A PR targeting main runs checkout -> node -> install -> lint -> test -> build -> image and passes. A PR targeting docs is skipped. A test failure stops the job before build and image run; an install failure stops before lint and test.',
+        '`docker compose ps` shows `mongo` as `(healthy)` before `api` starts, `localhost:3000` is bound strictly to `127.0.0.1`, and database documents survive container rebuilds.',
     },
     mistakes: [
       {
-        title: 'Triggering on push instead of pull_request',
-        why: 'push runs only after commits have already landed on main instead of gating broken PRs before merge.',
-        wrong: `on:
-  push:
-    branches: [main]`,
-        right: `on:
-  pull_request:
-    branches: [main]`,
+        title: 'Connecting to localhost inside Docker Compose',
+        why: 'Inside the `api` container, `localhost` points back to the `api` container itself—not the `mongo` container.',
         language: 'yaml',
-        fix: 'Use pull_request with branches: [main] to run required checks on incoming PRs targeting main.',
+        wrong: 'MONGO_URI: mongodb://localhost:27017/pulseboard',
+        right: 'MONGO_URI: mongodb://mongo:27017/pulseboard',
+        fix: 'Always address sibling Compose services by their service name (`mongo`).',
       },
       {
-        title: 'Running npm run build before npm test',
-        why: 'Packaging broken code wastes CI minutes and obscures test failures behind build steps.',
-        wrong: `      - run: npm run build
-      - run: npm test`,
-        right: `      - run: npm run lint
-      - run: npm test
-      - run: npm run build
-      - run: docker build -t app .`,
-        language: 'yaml',
-        fix: 'Run fast checks (lint, test) before expensive build and Docker image steps.',
+        title: 'Forgetting .dockerignore and baking .env into the image',
+        why: 'Even if you delete `.env` in a later Dockerfile layer, secrets remain permanently readable in earlier image layers!',
+        language: 'text',
+        wrong: '# No .dockerignore present\nCOPY . .',
+        right: '# .dockerignore contains .env, .env.*, .git, node_modules\nCOPY --chown=node:node src ./src',
+        fix: 'Add `.env` and `.env.*` to `.dockerignore` and copy only the specific folders your container needs.',
       },
       {
-        title: 'Using tabs or misaligned indentation in YAML',
-        why: 'Tabs are illegal in YAML indentation, and misaligned keys like with: break action inputs.',
-        wrong: `      - uses: actions/setup-node@v4
-      with:
-        node-version: 24`,
-        right: `      - uses: actions/setup-node@v4
-        with:
-          node-version: 24`,
+        title: 'Binding database ports to 0.0.0.0 or running containers as root',
+        why: 'Bare `27017:27017` exposes MongoDB on every network interface (even on public Wi-Fi), and running as `root` increases container escape risk.',
         language: 'yaml',
-        fix: 'Use 2 spaces consistently so nested properties line up directly under their parent key.',
+        wrong: 'ports:\n  - \'27017:27017\'',
+        right: 'ports:\n  - \'127.0.0.1:27017:27017\'',
+        fix: 'Prefix local dev port bindings with `127.0.0.1:` and add `USER node` inside your `Dockerfile`.',
       },
     ],
     recap: [
-      'YAML uses spaces (never tabs) for structure: mappings, sequences (-), and inline lists ([main]).',
-      'on.pull_request.branches: [main] filters the PR target (base) branch, not the source feature branch.',
-      'Set permissions: contents: read to enforce least privilege for GITHUB_TOKEN.',
-      'Prepare clean runners in order: checkout -> setup-node (Node 24) -> npm ci.',
-      'Order lint and test before build and docker build so sequential fail-fast stops broken releases automatically.',
+      'Images are immutable blueprints; containers are running instances; named volumes keep database data alive across container restarts.',
+      'Copy `package*.json` first, run `npm ci --omit=dev`, switch to `USER node`, and block `.env`/`.git`/`node_modules` via `.dockerignore`.',
+      'In Compose, use service DNS (`mongo`), bind dev ports to `127.0.0.1`, and pair `healthcheck` with `condition: service_healthy`.',
+      'Indent YAML strictly with 2 spaces (no tabs) and quote ports and Node version strings.',
+      'Run GitHub Actions on `pull_request` to `main` with `permissions: contents: read` through `lint → test → build → docker build`.',
     ],
     tasks: [
       {
-        title: 'Trace a simulated failure through every step',
+        title: 'Author a PR CI workflow and Dockerfile pair',
         prompt:
-          'Walk through your repaired YAML for three scenarios: a passing PR to main, a PR targeting docs, and a PR to main where npm test exits 1.',
+          'Create `Dockerfile`, `.dockerignore`, and `.github/workflows/ci.yml` for a small Express project and verify the image builds cleanly with a non-root user.',
         steps: [
-          'List all 7 tasks executed for a passing PR to main in exact order.',
-          'Confirm a PR with base docs produces status skipped.',
-          'Trace fail: "test" and identify which steps pass, which fails, and which are skipped.',
-          'Trace fail: "install" and confirm lint, test, build, and image are all skipped.',
+          'Write `.dockerignore` ignoring `node_modules`, `.git`, `.env`, `.env.*`, `coverage`, and `tests`.',
+          'Write the minimal `Dockerfile` using `node:22-alpine`, `npm ci --omit=dev`, `COPY --chown=node:node src ./src`, and `USER node`.',
+          'Build the image and confirm `whoami` inside the container prints `node`, not `root`.',
+          'Add `.github/workflows/ci.yml` with `permissions: contents: read` running `checkout → setup-node → npm ci → lint → test → build → docker build`.',
         ],
         expected:
-          'Passing PR executes all 7 steps; docs base is skipped; test failure skips build and image; install failure skips lint, test, build, and image.',
+          '`docker build` succeeds cleanly using cached layers on code edits, `whoami` outputs `node`, and the CI workflow file passes YAML syntax checks.',
         reference: {
-          label: 'Expected pipeline execution trace',
-          language: 'text',
-          source: `PR -> main (healthy): checkout, node, install, lint, test, build, image [passed]
-PR -> docs (any):     skipped (base branch does not match [main])
-PR -> main (fail=test):
-  passed:  checkout, node, install, lint
-  failed:  test
-  skipped: build, image
-PR -> main (fail=install):
-  passed:  checkout, node
-  failed:  install
-  skipped: lint, test, build, image`,
-          note: 'In GitHub settings, add branch protection requiring the "checks" job to pass before merge.',
-        },
-      },
-      {
-        title: 'Harden the workflow checklist for production',
-        prompt:
-          'Review your YAML and Dockerfile context against three production rules: reproducibility, secret safety, and container runtime privilege.',
-        steps: [
-          'Confirm dependencies install with npm ci (not npm install) and actions are reviewed/pinned.',
-          'Confirm no deployment secrets are exposed to untrusted pull_request runs.',
-          'Note a .dockerignore entry (like node_modules and .git) and a non-root USER in your Dockerfile.',
-        ],
-        expected:
-          'A short documented checklist covering lockfile reproducibility, secret isolation, and non-root container builds.',
-        reference: {
-          label: 'Production hardening notes',
-          language: 'text',
-          source: `1. Reproducibility: npm ci + pinned Node 24 + commit-SHA pinned actions
-2. Secret safety: permissions: contents: read; no deploy secrets on PR jobs
-3. Docker hygiene: narrow .dockerignore, multi-stage build, non-root USER`,
-          note: 'The classroom YAML console simulates step ordering without running real shell or Docker commands.',
+          label: 'verify-non-root.sh',
+          language: 'bash',
+          source: [
+            'docker build -t demo-api:local .',
+            'docker run --rm demo-api:local whoami',
+            '# Expected output: node',
+            'docker run --rm demo-api:local ls -la',
+            '# Confirm .env and .git are NOT present inside /app',
+          ].join('\n'),
+          note: 'Checking `whoami` and `ls -la` inside the finished container takes 5 seconds and guarantees neither `root` nor `.env` slipped through.',
         },
       },
     ],
     questions: [
       {
-        question: 'For pull_request with branches: [main], what does main identify?',
+        question: 'Why does a `Dockerfile` copy `package.json` and `package-lock.json` and run `npm ci --omit=dev` BEFORE running `COPY src ./src`?',
         options: [
-          'The target (base) branch the PR proposes merging into',
-          'The source (head) branch containing the author\'s feature commits',
-          'The Docker image tag pushed after the build succeeds',
-          'The GitHub username allowed to approve the PR',
-        ],
-        correct: 0,
-        explanation:
-          'For pull_request triggers, branches filters the base branch. Any feature branch targeting main triggers the workflow, while a PR targeting docs is skipped.',
-      },
-      {
-        question: 'Why should npm test run before npm run build and docker build -t app .?',
-        options: [
-          'npm test compiles the Dockerfile before Node runs',
-          'Because sequential steps stop on failure, a broken test prevents building bad app bundles and images',
-          'GitHub Actions skips npm test if it appears after npm run build',
-          'npm run build deletes node_modules automatically',
+          'Docker refuses to copy JavaScript files unless `node_modules` already exists.',
+          'So Docker can reuse the cached `node_modules` layer whenever you edit only files inside `src/`.',
+          'Because `npm ci` deletes `src/` if copied first.',
+          'To force Docker to run as `root`.',
         ],
         correct: 1,
         explanation:
-          'Sequential fail-fast halts the job at the first failing step. Putting lint and test ahead of builds prevents wasting runner time and keeps broken artifacts from being produced.',
+          'Docker caches layers from top to bottom and invalidates everything after the first changed instruction. Placing `COPY src` below `npm ci` avoids reinstalling packages on every code tweak.',
       },
       {
-        question: 'What is the purpose of declaring permissions: contents: read?',
+        question: 'Inside `docker-compose.yml`, the `api` container tries to reach the `mongo` container. Which connection URI works?',
         options: [
-          'It allows the job to push directly to main without review',
-          'It tells npm ci which packages are allowed in package-lock.json',
-          'It applies least privilege so GITHUB_TOKEN can read code without write access if compromised',
-          'It lets Docker skip reading the Dockerfile during builds',
+          '`mongodb://mongo:27017/pulseboard`',
+          '`mongodb://localhost:27017/pulseboard`',
+          '`mongodb://127.0.0.1:27017/pulseboard`',
+          '`mongodb://host-file:27017/pulseboard`',
         ],
-        correct: 2,
+        correct: 0,
         explanation:
-          'Restricting GITHUB_TOKEN to contents: read limits the blast radius of any bug or compromised action while still allowing actions/checkout to clone the repository.',
+          'Compose provides internal DNS matching each service name (`mongo`). `localhost` inside `api` refers only to `api` itself.',
+      },
+      {
+        question: 'Why should your pull-request GitHub Actions workflow declare `permissions: contents: read`?',
+        options: [
+          'It lets CI push commits straight to `main`.',
+          'It disables `npm test` caching for security.',
+          'It allows the workflow to delete repository tags.',
+          'It applies least privilege so the CI job token can only read code, reducing damage if a dependency or script is compromised.',
+        ],
+        correct: 3,
+        explanation:
+          'A verification workflow only needs read access to run checks. Scoping `GITHUB_TOKEN` to `contents: read` prevents unexpected writes to code, packages, or releases.',
       },
     ],
-    nextPreview:
-      'Day 76 is the Phase 5 integration lesson: bringing authentication, team isolation, real-time streaming, deduplication, and cleanup together in one secure Server-Sent Events (SSE) endpoint.',
     xray: 'git',
     xrayNote:
-      'In the Git x-ray, publish a feature branch, open a PR targeting main, and request changes. Compare human code review with the automated PR pipeline you just designed.',
+      'Trace the Git branch workflow in X-Ray: pushing a feature branch and opening a PR against `main` triggers GitHub Actions automatically, gating merges on green lint, test, build, and Docker build checks.',
+    nextPreview:
+      'Day 76 completes Phase 5 by walking through real production deployment: HTTPS, reverse proxies, SPA fallback routing, secret management, structured logs, backups, rollbacks, and beginner-friendly hosting paths.',
   },
   {
     day: 76,
-    title: 'Integrating Phase 5: authenticated Server-Sent Events',
+    title: 'Deploying Full-Stack Apps to Production',
     kind: 'Integration',
-    topics: ['SSE wire format', 'Auth before streaming', 'Last-Event-ID replay', 'EventEmitter cleanup'],
-    minutes: 30,
+    topics: [
+      'Local vs production differences and secrets',
+      'Serving React dist/ with Express 5 SPA fallback',
+      'Reverse proxies, HTTPS, CORS, and Secure cookies',
+      'Structured redacted logs and /health vs /ready',
+      'Backups, rollbacks, and beginner deployment paths',
+    ],
+    minutes: 35,
     overview:
-      "Every skill in Phase 5—verifying identity (Days 69–70), isolating teams (Day 71), handling credentials (Day 72), respecting resources (Day 73), choosing the right real-time transport (Day 74), and verifying releases in CI (Day 75)—comes together in one integration build. You will replace 1-second polling on GET /events with an authenticated, team-isolated Server-Sent Events (SSE) stream that replays missed events via Last-Event-ID and cleans up listeners when tabs close.",
+      'Shipping your code onto a real HTTPS domain is the moment a learning project becomes real software anyone on earth can open. Production behaves differently from `localhost`: browsers require HTTPS for `Secure` cookies, React routes live inside `dist/`, missing secrets must crash loudly at boot, and outages need logs, readiness checks, backups, and a rollback plan. This capstone lesson of Phase 5 gives you a calm, repeatable launch checklist.',
     objectives: [
-      'Format valid SSE frames using id:, event:, data:, JSON serialization, and a terminating blank line.',
-      'Authenticate callers with 401 BEFORE flushing streaming headers or attaching EventEmitter listeners.',
-      'Unify history replay and live delivery under one team-scoped cursor helper starting strictly after Last-Event-ID.',
-      'Prevent memory leaks by removing the exact listener on res.on("close") without disrupting neighboring clients.',
+      'Audit key differences between local development and production, and enforce fail-fast environment validation with Zod.',
+      'Serve a built React `dist/` bundle from Express 5 with a proper SPA fallback that keeps `/api/*` misses returning JSON `404`.',
+      'Configure `trust proxy`, HTTPS/TLS termination, production CORS/cookie alignment, redacted structured JSON logs, and `/health` vs `/ready` endpoints.',
+      'Plan automated database backups, tested restores, zero-drama rollbacks, and choose a realistic beginner deployment path.',
     ],
     prerequisites:
-      'Days 69–75—especially tenant isolation (Day 71), real-time transport tradeoffs (Day 74), and Node.js EventEmitter basics.',
+      'All of Phase 5: auth/cookies (Days 69–70), CORS/headers (Day 72), testing (Day 73), and Docker/CI (Day 75).',
     sections: [
       {
-        heading: 'SSE wire format: one HTTP response that stays open',
+        heading: 'Local vs Production & Fail-Fast Secret Management',
         body: [
-          "Server-Sent Events (SSE) turn a standard HTTP GET response into a one-way push stream. The server responds with Content-Type: text/event-stream and Cache-Control: no-cache (preventing proxies from buffering or caching live updates), calls res.flushHeaders() so headers reach the client right away, and writes text frames over time without calling res.end().",
-          "Each SSE frame is a set of field: value lines ended by a BLANK line (\\n\\n). Comment lines start with a colon (like : ready\\n\\n) and act as keep-alive or handshake markers that browsers ignore. Setting id: tells the browser's built-in EventSource what cursor to send back automatically in the Last-Event-ID header if the connection drops.",
-          "Always encode payloads with JSON.stringify({ message }) so any embedded newline inside message (like 'B\\nC') is escaped as \\n inside a single data: line instead of accidentally breaking the frame boundary.",
-        ],
-        code: {
-          label: 'Raw SSE wire frames on GET /events',
-          language: 'text',
-          source: `: ready
-
-id: 3
-event: update
-data: {"message":"Tests passed"}
-
-id: 5
-event: update
-data: {"message":"B\\nC"}
-
-`,
-          explanation:
-            'Every delivered event ends with a blank line (\\n\\n). A partial final frame without that blank line is not considered complete by SSE parsers.',
-        },
-      },
-      {
-        heading: 'Authenticate first, flush headers second, subscribe third',
-        body: [
-          "Once res.flushHeaders() sends HTTP 200 and text/event-stream, you can no longer change your mind and send 401 Unauthorized. Always resolve the caller's identity and team BEFORE touching response headers, writing bytes, or registering a listener on bus.",
-          "Checking if (!team) return res.sendStatus(401) right at the top guarantees unknown callers are rejected cleanly and bus.listenerCount('update') remains 0. In this lab, x-demo-user maps to a fictional session table (ada -> blue, lee -> gold); in production, verify a signed token or HttpOnly session cookie (Days 70–71) and periodically re-authorize long-lived streams.",
+          'The biggest surprises on launch day happen when assumptions that worked quietly on `localhost` break under real traffic. Compare every major difference side by side before pushing your first live release so nothing catches you off guard.',
+          'Secrets deserve zero shortcuts: **never commit `.env` files to Git**, commit only a placeholder **`.env.example`** documenting required variable names, and load real secrets from your host\'s encrypted secret manager (Render, Fly.io, Railway, cloud secrets, or root-only server env files). Validate `process.env` with Zod at the very first line of `server.js` so the app refuses to boot with a missing `MONGO_URI` or a short `JWT_SECRET`—never silently fall back to `\'dev-secret\'` in production!',
         ],
         table: {
-          columns: ['Step order', 'Action', 'Why order matters'],
+          columns: ['Concern', 'Local Development', 'Production'],
           rows: [
-            ['1', 'Resolve team; return 401 if absent', 'Never leak headers or attach listeners for guests'],
-            ['2', 'Read cursor = Number(req.get("Last-Event-ID")) || 0', 'Handle missing or non-numeric headers safely'],
-            ['3', 'Set SSE headers, flushHeaders(), write : ready\\n\\n', 'Begin streaming immediately without buffering'],
-            ['4', 'Replay history.forEach(deliver), then bus.on("update", deliver)', 'One helper owns filtering and cursor updates'],
-            ['5', 'res.on("close", () => bus.off("update", deliver))', 'Release this client only when the tab disconnects'],
+            ['Protocol', '`http://localhost`', '`https://` (TLS termination at proxy)'],
+            ['Frontend', 'Vite dev server (`:5173`)', 'Optimized static `dist/` bundle + CDN'],
+            ['Secrets', 'Untracked local `.env`', 'Platform secret manager + Zod startup check'],
+            ['Cookies', '`secure: false` only on HTTP LAN', '`HttpOnly; Secure; SameSite=Strict`'],
+            ['Errors & Logs', 'Pretty stack traces', 'Safe JSON errors + structured redacted logs'],
+            ['Database', 'Local MongoDB / Docker volume', 'Managed MongoDB with auth, TLS & backups'],
           ],
         },
-      },
-      {
-        heading: 'One deliver() helper for replay, isolation, and deduplication',
-        body: [
-          "When a client disconnects after event 3 and reconnects with Last-Event-ID: 3, event 3 has already arrived—so the server must replay only visible events with id strictly GREATER than 3. Writing history replay and live EventEmitter handling separately invites subtle bugs where one branch forgets the team filter or sends duplicates.",
-          "Defining a single deliver({ id, team: scope, message }) closure inside the GET /events handler keeps every rule in one place: reject if scope !== team OR id <= cursor, serialize { message }, write the complete SSE frame, and advance cursor = id strictly AFTER filtering passes. Then history.forEach(deliver) catches the client up, and bus.on('update', deliver) seamlessly takes over for live updates.",
-        ],
         code: {
-          label: 'Single delivery closure handling both replay and live pushes',
+          label: 'env.js',
           language: 'js',
-          source: `function deliver({ id, team: scope, message }) {
-  if (scope !== team || id <= cursor) return
-  const payload = JSON.stringify({ message })
-  res.write('id: ' + id + '\\nevent: update\\ndata: ' + payload + '\\n\\n')
-  cursor = id
-}`,
+          source: [
+            'import { z } from \'zod\'',
+            '',
+            'const envSchema = z.object({',
+            '  NODE_ENV: z.enum([\'development\', \'test\', \'production\']).default(\'development\'),',
+            '  PORT: z.coerce.number().int().positive().default(3000),',
+            '  MONGO_URI: z.string().min(1),',
+            '  JWT_SECRET: z.string().min(32, \'JWT_SECRET must be at least 32 characters\'),',
+            '  CORS_ORIGINS: z.string().min(1),',
+            '})',
+            '',
+            'export const env = envSchema.parse(process.env)',
+          ].join('\n'),
           explanation:
-            'Because cursor advances only for matching events delivered to this client, team gold events never advance team blue\'s cursor, and duplicate or late ids (like 5 repeated or 4 arriving after 5) are silently skipped.',
+            'If a deployment is missing `JWT_SECRET` or has a typo in `MONGO_URI`, `envSchema.parse` throws immediately on boot instead of running broken for hours until a user hits login.',
         },
       },
       {
-        heading: 'Listener cleanup and scaling beyond one Node process',
+        heading: 'Serving React `dist/` with Express 5 SPA Fallback',
         body: [
-          "Every open browser tab holds one live listener on bus. Without res.on('close', () => bus.off('update', deliver)), closing tabs leaves dead listeners attached forever—leaking memory, wasting CPU, and eventually crashing the process. Passing the exact deliver function reference to bus.off removes only the closed tab while keeping neighboring subscribers alive.",
-          "On the client side, the browser's built-in EventSource('/events') handles parsing, auto-reconnect, and resending Last-Event-ID automatically (though custom headers aren't supported, making HttpOnly cookies from Day 70 a natural fit). Across multiple backend servers in production, replace the single-process EventEmitter with a durable ordered log (such as Redis Streams or Postgres), bound the replay buffer, and emit an explicit resync event if a client's Last-Event-ID is too old.",
+          'When you run `npm run build` in your Vite/React app, Vite outputs optimized HTML, JS, and CSS into `dist/`. If you host the frontend and API together on one origin (the simplest setup for `SameSite=Strict` cookies!), Express serves `dist/` via `express.static(distDir)`.',
+          'Watch out for a classic **Express 5 + SPA routing** gotcha: if someone refreshes `/projects/42`, Express sees no file named `dist/projects/42` and must return `dist/index.html` so React Router can render the screen. In Express 5, `app.get(\'*\', ...)` throws a syntax error because wildcard parameters must be named—use **`app.get(\'/{*splat}\', ...)`**! And always register your `/api` routers AND an `/api` JSON `404` catch-all **before** the SPA fallback so typos like `/api/taskz` return JSON `404` instead of `index.html`.',
         ],
+        code: {
+          label: 'spa-static.js',
+          language: 'js',
+          source: [
+            'import path from \'node:path\'',
+            'import express from \'express\'',
+            '',
+            'export function mountFrontend(app, distDir) {',
+            '  // 1. Unknown API routes MUST return JSON 404, never index.html',
+            '  app.use(\'/api\', (_req, res) => {',
+            '    res.status(404).json({ error: \'API route not found\' })',
+            '  })',
+            '',
+            '  // 2. Serve compiled static assets (hashed JS/CSS/images)',
+            '  app.use(express.static(distDir))',
+            '',
+            '  // 3. Express 5 SPA fallback (named wildcard {*splat}, not bare *)',
+            '  app.get(\'/{*splat}\', (_req, res) => {',
+            '    res.sendFile(path.join(distDir, \'index.html\'))',
+            '  })',
+            '}',
+          ].join('\n'),
+          explanation:
+            'Because Vite content-hashes JS/CSS filenames in `dist/assets/`, browsers can safely cache those assets long-term while `index.html` stays fresh after every deploy.',
+        },
+      },
+      {
+        heading: 'Reverse Proxies, HTTPS/TLS, CORS & Cookie Alignment',
+        body: [
+          'In production, users rarely talk directly to `node src/server.js`. They hit a **reverse proxy or load balancer** (like Caddy, nginx, Cloudflare, or your PaaS router) that holds your TLS certificate, terminates **HTTPS** on port `443`, and forwards plain HTTP traffic internally to your Node container on port `3000`.',
+          'That proxy hop explains two crucial settings. First, **`Secure` cookies only travel over HTTPS**—if TLS isn\'t active, browsers silently drop your refresh cookie and users appear logged out immediately. Second, set **`app.set(\'trust proxy\', 1)`** (only when sitting behind exactly one trusted proxy!) so Express reads `req.ip` and `req.protocol` from the proxy\'s forwarded headers instead of thinking every user shares `127.0.0.1`.',
+          'Keep your hosting topology aligned with cookies and CORS: serving React + API on one domain (`https://pulseboard.example.test`) eliminates cross-origin CORS altogether and lets `SameSite=Strict` refresh cookies work effortlessly. If you deploy them on separate subdomains (`app.example.test` + `api.example.test`), match exact `CORS_ORIGINS` (no `*`!), enable credentials, and watch `SameSite` carefully across different registrable domains.',
+        ],
+        points: [
+          'Set `trust proxy` to `1` (exact hop count), never `true`, so attackers cannot spoof `X-Forwarded-For` to bypass rate limits.',
+          'Enable `Strict-Transport-Security` (HSTS) only once HTTPS certificates renew automatically.',
+        ],
+      },
+      {
+        heading: 'Structured Logging, `/health` vs `/ready`, Backups & Rollbacks',
+        body: [
+          'When something breaks at 2 a.m., `console.log("oops")` is useless. Emit **structured single-line JSON logs** containing `level`, `msg`, `reqId`, `method`, `path`, `status`, and `durationMs`—and **never log passwords, `Authorization` headers, cookies, tokens, or `MONGO_URI`**. Log platforms can search JSON fields in seconds.',
+          'Expose two tiny probes: **`GET /health`** (liveness—answers `200` as long as Node is responsive) and **`GET /ready`** (readiness—actually pings MongoDB before answering `200`, or returns `503` so load balancers stop sending traffic until the DB recovers).',
+          'Finally, sleep peacefully with **backups and rollbacks**. Turn on automated daily database snapshots and actually **test restoring a backup** once to a staging DB—an untested backup is only a wish. For code rollbacks, tag every Docker image with its Git commit SHA (e.g. `sha-a1b2c3d`) rather than overwriting `:latest`, and use **expand-and-contract** schema changes (add new nullable fields first, drop old ones in a later release) so reverting to yesterday\'s container still works smoothly.',
+        ],
+        code: {
+          label: 'observability.js',
+          language: 'js',
+          source: [
+            'import crypto from \'node:crypto\'',
+            '',
+            'export function requestLogger(req, res, next) {',
+            '  const reqId = req.get(\'X-Request-Id\') ?? crypto.randomUUID()',
+            '  const start = performance.now()',
+            '  res.setHeader(\'X-Request-Id\', reqId)',
+            '',
+            '  res.on(\'finish\', () => {',
+            '    // Never log req.headers.authorization, req.headers.cookie, or req.body passwords!',
+            '    console.log(JSON.stringify({',
+            '      level: res.statusCode >= 500 ? \'error\' : \'info\',',
+            '      reqId,',
+            '      method: req.method,',
+            '      path: req.path,',
+            '      status: res.statusCode,',
+            '      durationMs: Math.round(performance.now() - start),',
+            '    }))',
+            '  })',
+            '  next()',
+            '}',
+            '',
+            'export function mountHealthRoutes(app, pingDb) {',
+            '  app.get(\'/health\', (_req, res) => res.status(200).json({ status: \'ok\' }))',
+            '  app.get(\'/ready\', async (_req, res) => {',
+            '    try {',
+            '      await pingDb()',
+            '      return res.status(200).json({ status: \'ready\' })',
+            '    } catch {',
+            '      return res.status(503).json({ status: \'degraded\' })',
+            '    }',
+            '  })',
+            '}',
+          ].join('\n'),
+          explanation:
+            'Logging `req.path` (without query strings) avoids accidentally recording `?resetToken=...` or search secrets, while `X-Request-Id` ties a user\'s error screenshot straight to the exact server log line.',
+          output: '{"level":"info","reqId":"f7c2...","method":"GET","path":"/ready","status":200,"durationMs":4}',
+        },
       },
     ],
     workedExample: {
-      title: 'Replace polling with authenticated, team-isolated SSE',
+      title: 'Choosing a Realistic Beginner Deployment Path & Launch Blueprint',
       scenario:
-        "GET /events currently dumps JSON history once per second per open tab. Upgrade it to an authenticated SSE stream with team isolation (blue vs gold), Last-Event-ID replay, embedded-newline safety, duplicate protection, and disconnect cleanup.",
+        'You finished a full-stack React 19 + Express 5 + MongoDB app and want to ship it live with automatic HTTPS, minimal DevOps overhead, clean rollbacks, and managed backups.',
       steps: [
         {
-          label: 'Reject unidentified callers before streaming or subscribing',
+          label: 'Option A (Recommended first deploy): PaaS + Managed MongoDB',
           detail:
-            'Look up the verified team and return 401 right away so no headers are flushed and bus listenerCount stays 0.',
-          code: `const team = sessions.get(req.get('x-demo-user'))
-if (!team) return res.sendStatus(401)
-let cursor = Number(req.get('Last-Event-ID')) || 0`,
-          language: 'js',
+            'Push your Dockerized Express API (serving `dist/` or paired with a static CDN host like Cloudflare Pages/Netlify) to a PaaS (Render, Fly.io, or Railway) connected to **MongoDB Atlas** with automated snapshots and TLS enabled by default.',
         },
         {
-          label: 'Open the uncached event stream immediately',
+          label: 'Option B (Self-hosted VPS): Docker Compose + Caddy + Managed DB',
           detail:
-            'Set text/event-stream and Cache-Control: no-cache, flush headers immediately, and send a : ready comment frame.',
-          code: `res.set('Content-Type', 'text/event-stream')
-res.set('Cache-Control', 'no-cache')
-res.flushHeaders()
-res.write(': ready\\n\\n')`,
-          language: 'js',
+            'Run your API container on a small Linux VPS behind **Caddy** (automatic Let\'s Encrypt HTTPS in 3 lines of config!) while keeping your database on managed MongoDB so you do not lose backups during OS updates.',
+          code: [
+            '# Caddyfile — automatic HTTPS reverse proxy to your local API container',
+            'pulseboard.example.test {',
+            '  reverse_proxy 127.0.0.1:3000',
+            '}',
+          ].join('\n'),
+          language: 'text',
         },
         {
-          label: 'Create the team-scoped, cursor-guarded deliver helper',
+          label: 'Run your 5-point post-deploy smoke test',
           detail:
-            'Filter both team and strict id > cursor, JSON-stringify { message }, emit id/event/data + blank line, and advance cursor.',
-          code: `function deliver({ id, team: scope, message }) {
-  if (scope !== team || id <= cursor) return
-  const payload = JSON.stringify({ message })
-  res.write('id: ' + id + '\\nevent: update\\ndata: ' + payload + '\\n\\n')
-  cursor = id
-}`,
-          language: 'js',
-        },
-        {
-          label: 'Replay history, attach live bus listener, and clean up on close',
-          detail:
-            'Hand off seamlessly from history to EventEmitter and detach only this client\'s deliver function when the response closes.',
-          code: `history.forEach(deliver)
-bus.on('update', deliver)
-res.on('close', () => bus.off('update', deliver))`,
-          language: 'js',
+            'Hit `/health` and `/ready` (`200`), verify HTTPS redirect works, confirm cookies carry `HttpOnly; Secure; SameSite=Strict`, verify an unknown `/api/missing` returns JSON `404`, and refresh a deep React link like `/projects/1`.',
         },
       ],
       solution: {
-        label: 'Complete authenticated SSE endpoint',
-        language: 'js',
-        source: `import express from 'express'
-import { EventEmitter } from 'node:events'
-
-const app = express()
-export const bus = new EventEmitter()
-
-// Fictional session fixture — verify real cookies/JWTs in production.
-const sessions = new Map([['ada', 'blue'], ['lee', 'gold']])
-const history = [
-  { id: 1, team: 'blue', message: 'Build queued' },
-  { id: 2, team: 'gold', message: 'Deploy finished' },
-  { id: 3, team: 'blue', message: 'Tests passed' },
-]
-
-app.get('/events', (req, res) => {
-  const team = sessions.get(req.get('x-demo-user'))
-  if (!team) return res.sendStatus(401)
-
-  let cursor = Number(req.get('Last-Event-ID')) || 0
-  res.set('Content-Type', 'text/event-stream')
-  res.set('Cache-Control', 'no-cache')
-  res.flushHeaders()
-  res.write(': ready\\n\\n')
-
-  function deliver({ id, team: scope, message }) {
-    if (scope !== team || id <= cursor) return
-    const payload = JSON.stringify({ message })
-    res.write('id: ' + id + '\\nevent: update\\ndata: ' + payload + '\\n\\n')
-    cursor = id
-  }
-
-  history.forEach(deliver)
-  bus.on('update', deliver)
-  res.on('close', () => bus.off('update', deliver))
-})
-
-export default app`,
+        label: 'smoke-test.sh',
+        language: 'bash',
+        source: [
+          'BASE="https://pulseboard.example.test"',
+          '',
+          'curl -fsS "$BASE/health" && echo " <- /health OK"',
+          'curl -fsS "$BASE/ready"  && echo " <- /ready OK"',
+          '',
+          '# Verify unknown API path returns JSON 404 (not index.html)',
+          'curl -i -s "$BASE/api/does-not-exist" | head -n 6',
+          '',
+          '# Verify deep SPA route serves index.html with 200',
+          'curl -i -s "$BASE/projects/demo" | grep -E "HTTP/|Content-Type"',
+          '',
+          '# Verify security headers are live',
+          'curl -sI "$BASE" | grep -iE "strict-transport|x-content-type|content-security-policy"',
+        ].join('\n'),
       },
       result:
-        'Unidentified calls return 401 with zero bus listeners. ada with Last-Event-ID: 1 receives only [3, "Tests passed"] (skipping 1 and team gold\'s 2). Live events isolate teams, escape embedded newlines ("B\\nC"), drop duplicate/late ids, and closing one stream leaves its neighbor intact until both close (listenerCount === 0).',
+        'Within 60 seconds of deploying, you confirm TLS, readiness, security headers, API `404` isolation, and SPA deep-link refreshes—all on the live domain before announcing the link.',
     },
     mistakes: [
       {
-        title: 'Using < instead of <= when skipping replayed events',
-        why: 'Replaying with id < cursor resends the exact last event the client already received, duplicating items on every reconnect.',
-        wrong: `if (scope !== team || id < cursor) return`,
-        right: `if (scope !== team || id <= cursor) return`,
+        title: 'Using Express 4 wildcard app.get(\'*\') in Express 5',
+        why: 'Express 5 upgraded `path-to-regexp`, so bare `\'*\'` throws a startup `PathError` and crashes your production container immediately.',
         language: 'js',
-        fix: 'Use a strict boundary (skip when id <= cursor) so delivery resumes at the first unseen event.',
+        wrong: 'app.get(\'*\', (_req, res) => res.sendFile(indexHtml))',
+        right: 'app.get(\'/{*splat}\', (_req, res) => res.sendFile(indexHtml))',
+        fix: 'Use the named wildcard `/{*splat}` in Express 5 and register it *after* `/api` routes plus an `/api` JSON `404` handler.',
       },
       {
-        title: 'Forgetting the blank line (\\n\\n) or raw JSON escaping',
-        why: 'Missing the second newline glues frames together so browsers never emit events, and raw newlines inside message split the data: field.',
-        wrong: `res.write('id: ' + id + '\\nevent: update\\ndata: ' + message + '\\n')`,
-        right: `const payload = JSON.stringify({ message })
-res.write('id: ' + id + '\\nevent: update\\ndata: ' + payload + '\\n\\n')`,
+        title: 'Logging full headers or request bodies in production',
+        why: 'Logging `req.headers` dumps `Authorization: Bearer ...` and `Cookie: refreshToken=...` straight into log aggregators in plaintext.',
         language: 'js',
-        fix: 'JSON.stringify the payload and end every SSE frame with \\n\\n.',
+        wrong: 'console.log({ headers: req.headers, body: req.body })',
+        right: 'console.log(JSON.stringify({ reqId, method: req.method, path: req.path, status: res.statusCode }))',
+        fix: 'Log only safe request metadata (no headers, cookies, passwords, tokens, or raw query strings).',
       },
       {
-        title: 'Forgetting bus.off on response close (or calling removeAllListeners)',
-        why: 'Omitting cleanup leaks a listener per closed tab, while removeAllListeners() disconnects every other active user.',
-        wrong: `bus.on('update', deliver)
-res.on('close', () => bus.removeAllListeners('update'))`,
-        right: `bus.on('update', deliver)
-res.on('close', () => bus.off('update', deliver))`,
+        title: 'Falling back to a hardcoded JWT secret or :latest image tag',
+        why: 'A silent `?? \'dev-secret\'` lets anyone forge admin JWTs if an env var is forgotten, and overwriting `:latest` leaves nothing clear to roll back to.',
         language: 'js',
-        fix: 'Always remove exactly this request\'s deliver reference inside res.on("close").',
+        wrong: 'const secret = process.env.JWT_SECRET ?? \'dev-secret\'',
+        right: 'const env = envSchema.parse(process.env) // exits fast if JWT_SECRET is missing',
+        fix: 'Fail fast with Zod at startup and tag production container images with immutable Git SHAs.',
       },
     ],
     recap: [
-      'SSE frames carry id:, event:, and JSON-escaped data: lines separated by a blank line (\\n\\n).',
-      'Set Content-Type: text/event-stream, Cache-Control: no-cache, and call res.flushHeaders() only AFTER returning 401 for unauthenticated users.',
-      'Reuse a single deliver helper for history replay and live EventEmitter pushes to prevent team leaks and duplicate IDs.',
-      'Skip events with scope !== team or id <= cursor so reconnects resume strictly after Last-Event-ID.',
-      'Detach exactly this client\'s listener on res.on("close") to avoid memory leaks while keeping other tabs online.',
+      'Validate all environment variables with Zod at startup, keep `.env` out of Git, and document keys via `.env.example`.',
+      'Serve Vite\'s `dist/` via `express.static`, isolate `/api` JSON `404`s first, and use Express 5\'s `/{*splat}` for SPA fallback routing.',
+      'Terminate HTTPS at a reverse proxy, set `app.set(\'trust proxy\', 1)`, and align CORS + `Secure` `SameSite=Strict` cookies with your live domain.',
+      'Emit single-line structured JSON logs (never logging secrets) and split `/health` (liveness) from `/ready` (DB readiness).',
+      'Automate backups with real restore drills, tag images by Git SHA for instant rollbacks, and start simple (PaaS or Caddy VPS + managed MongoDB).',
     ],
     tasks: [
       {
-        title: 'Trace replay, team isolation, and duplicate filtering',
+        title: 'Draft a `.env.example` and production readiness checklist',
         prompt:
-          'Open two simulated SSE streams—ada (blue) and lee (gold)—starting at Last-Event-ID: 3, emit mixed team, multiline, duplicate, and late events, and verify each stream sees only its own valid frame.',
+          'Prepare a launch-ready `.env.example` and verify your startup `env.js` schema rejects weak or missing secrets before you deploy PulseBoard in Phase 6.',
         steps: [
-          "Open stream a for ada ('blue') and stream b for lee ('gold'), both with last-event-id: '3'.",
-          "Emit { id: 4, team: 'gold', message: 'A' }, { id: 5, team: 'blue', message: 'B\\nC' }, duplicate id 5 (blue), and late id 4 (blue).",
-          'Confirm stream a parses [[5, "update", { message: "B\\nC" }]].',
-          'Confirm stream b parses [[4, "update", { message: "A" }]].',
+          'Create `.env.example` with placeholder values for `NODE_ENV`, `PORT`, `MONGO_URI`, `JWT_SECRET`, and `CORS_ORIGINS`.',
+          'Run `node -e "import(\'./env.js\')"` with `JWT_SECRET=short` and confirm it exits non-zero with a clear Zod validation error.',
+          'Run again with a randomly generated 32-byte `JWT_SECRET` and confirm startup validation passes.',
+          'Check `.gitignore` contains `.env` and `.env.*` (except `!.env.example`).',
         ],
         expected:
-          'Both teams remain completely isolated, multiline text survives intact, and duplicate/late events are ignored.',
+          'Short or missing env vars fail fast before listening on a port, `.env` is ignored by Git, and `.env.example` contains only harmless placeholders.',
         reference: {
-          label: 'Team-isolation and multiline frame check',
-          language: 'js',
-          source: `const a = stream('/events', { 'x-demo-user': 'ada', 'last-event-id': '3' })
-const b = stream('/events', { 'x-demo-user': 'lee', 'last-event-id': '3' })
-try {
-  for (const ev of [
-    { id: 4, team: 'gold', message: 'A' },
-    { id: 5, team: 'blue', message: 'B\\nC' },
-    { id: 5, team: 'blue', message: 'again' },
-    { id: 4, team: 'blue', message: 'late' },
-  ]) {
-    api.bus.emit('update', ev)
-  }
-  console.log({ blue: a.text, gold: b.text })
-} finally {
-  a.close()
-  b.close()
-}`,
-          note: 'Notice how JSON.stringify turns the newline inside "B\\nC" into an escaped sequence inside one data: line.',
-        },
-      },
-      {
-        title: 'Verify disconnect cleanup and neighbor survival',
-        prompt:
-          'Open two concurrent streams for ada, close the first, emit event id 8 for blue, verify listenerCount drops from 2 to 1 and the second stream still receives [1, 3, 8], then close the second and confirm listenerCount reaches 0.',
-        steps: [
-          'Open streams a and b for ada without Last-Event-ID.',
-          'Call a.close() and confirm api.bus.listenerCount("update") === 1.',
-          "Emit { id: 8, team: 'blue', message: 'live' } and verify b received ids [1, 3, 8].",
-          'Call b.close() and confirm api.bus.listenerCount("update") === 0.',
-        ],
-        expected: 'Listener count tracks active tabs cleanly (2 -> 1 -> 0) and b never loses live delivery.',
-        reference: {
-          label: 'Listener leak test',
-          language: 'js',
-          source: `const a = stream('/events', { 'x-demo-user': 'ada' })
-const b = stream('/events', { 'x-demo-user': 'ada' })
-a.close()
-try {
-  api.bus.emit('update', { id: 8, team: 'blue', message: 'live' })
-  console.log('after a.close():', api.bus.listenerCount('update'))
-} finally {
-  b.close()
-}
-console.log('after b.close():', api.bus.listenerCount('update'))`,
-          note: 'On a real browser page, pair EventSource with a reconnect banner and a bounded server replay buffer that sends a resync event when a cursor expires.',
+          label: '.env.example',
+          language: 'text',
+          source: [
+            'NODE_ENV=production',
+            'PORT=3000',
+            'MONGO_URI=mongodb+srv://app-user:REPLACE_ME@cluster.example.test/pulseboard',
+            'JWT_SECRET=replace-with-32-plus-random-bytes-base64url',
+            'CORS_ORIGINS=https://pulseboard.example.test',
+          ].join('\n'),
+          note: 'Never put real credentials—not even test database passwords—inside `.env.example`.',
         },
       },
     ],
     questions: [
       {
-        question: 'A user disconnects after event 3 and reconnects with Last-Event-ID: 3. What should the server replay?',
+        question: 'Why must your Express server configure an `/api` `404` middleware BEFORE the React SPA fallback route (`app.get(\'/{*splat}\', ...)`)?',
         options: [
-          'Every visible event for their team with id strictly greater than 3',
-          'All events starting at id 3 including event 3 again',
-          'Every event from every team since id 0',
-          'Nothing until the client manually sends a POST request',
-        ],
-        correct: 0,
-        explanation:
-          'Event 3 was already received by the client. A strict greater-than boundary (skipping id <= cursor) plus the team authorization filter resumes cleanly with no duplicates or cross-team leaks.',
-      },
-      {
-        question: 'Why must the server verify identity and return 401 BEFORE calling res.flushHeaders() and bus.on()?',
-        options: [
-          'flushHeaders() automatically adds the user to team blue',
-          'Once 200 streaming headers flush you can no longer return 401, and early rejection prevents leaking EventEmitter listeners',
-          'EventEmitter refuses to accept listeners until status 200 is sent',
-          'Cache-Control: no-cache blocks 401 responses on Express routes',
+          'To compress CSS files faster.',
+          'So mistyped or missing `/api/...` requests return a JSON `404` instead of accidentally replying `200 OK` with `index.html`.',
+          'Because `express.static` only works after `/{*splat}`.',
+          'To disable HTTPS on `/api` routes.',
         ],
         correct: 1,
         explanation:
-          'HTTP headers can only be sent once. Authenticating first keeps unauthorized traffic from opening a 200 stream or consuming memory with event subscriptions.',
+          'Without an `/api` `404` handler ahead of the SPA fallback, every wrong API endpoint returns HTML with status `200`, making frontend `fetch().json()` fail mysteriously.',
       },
       {
-        question: 'Why does the server wrap message in JSON.stringify({ message }) before writing data:?',
+        question: 'What is the practical difference between `GET /health` and `GET /ready` in production?',
         options: [
-          'SSE forbids plain ASCII letters in data fields',
-          'It encrypts the payload end-to-end between server and browser',
-          'It escapes embedded newlines so a multiline message stays safely inside one data: line without splitting the SSE frame',
-          'EventSource requires base64 encoding on every event',
+          '`/health` checks CSS themes; `/ready` checks JavaScript bundle size.',
+          '`/health` requires admin auth; `/ready` is public.',
+          '`/health` always returns `503` during peak traffic.',
+          '`/health` confirms the Node process is alive; `/ready` checks critical dependencies like pinging the database (`200` vs `503`).',
+        ],
+        correct: 3,
+        explanation:
+          'Splitting liveness and readiness stops orchestrators from unnecessarily killing a healthy container during a brief database hiccup while still pausing traffic until `/ready` turns `200` again.',
+      },
+      {
+        question: 'Your production app runs behind a single reverse proxy (Caddy/nginx) that terminates HTTPS. Why do you configure `app.set(\'trust proxy\', 1)` instead of leaving it off or setting `true`?',
+        options: [
+          'To cache static images permanently in memory.',
+          'To bypass the Same-Origin Policy in Chrome.',
+          'So Express trusts exactly one proxy hop for `req.ip`/`req.protocol` (rate limits and `Secure` cookies) without letting callers spoof extra `X-Forwarded-For` entries.',
+          'To allow plain HTTP passwords without TLS.',
         ],
         correct: 2,
         explanation:
-          'In SSE, newlines end lines and blank lines end frames. JSON.stringify escapes embedded line breaks cleanly so parsers reconstruct the exact string intact.',
+          'Leaving `trust proxy` off lumps every visitor behind the proxy\'s IP; setting `true` blindly trusts forged client headers. Setting the exact hop count (`1`) keeps rate limits and HTTPS detection accurate.',
       },
     ],
-    nextPreview:
-      'Congratulations on finishing Phase 5! From here, you can build a local EventSource demo with a reconnect badge and bounded replay buffer, then move on to Phase 6 to turn these backend and delivery foundations into production-grade architecture.',
     xray: 'http',
     xrayNote:
-      'Trace one credentialed GET /events in the HTTP x-ray, then disable credentials and send again. Spot the earliest gate where the server must reject unauthorized callers before opening a long-lived stream.',
+      'Trace the full production path in X-Ray: browser HTTPS request → reverse proxy TLS termination → Express (`trust proxy: 1`, JSON log with `X-Request-Id`, `Secure` cookies) → `/api` or `dist/index.html`.',
+    nextPreview:
+      'Phase 5 is complete—you now know how to lock down, test, stream, containerize, and deploy real full-stack apps! Up next in Phase 6, Day 77 kicks off the **PulseBoard** flagship capstone where every layer comes together from day one.',
   },
 ]
+
