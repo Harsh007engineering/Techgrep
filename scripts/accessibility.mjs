@@ -9,6 +9,12 @@ const browser = await chromium.launch()
 const failures = []
 const names = [
   '',
+  'handbook',
+  'handbook/intro-to-html',
+  'handbook/flexbox-in-css',
+  'handbook/routing-in-expressjs',
+  'handbook/mongodb-query-operators-filtering',
+  'playground',
   'tracks',
   'tracks/full-stack-web-dev',
   'progress',
