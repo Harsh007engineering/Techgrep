@@ -21,7 +21,7 @@ import { route, two, type Lesson, type Track } from './types'
 import { storageWarning, update, useProgress } from './progress'
 import { VisualizerRegistry } from './xray'
 import { progressPath } from './tracks'
-import { CodeBlock } from './CodeBlock'
+import { CodeBlock, renderInline } from './CodeBlock'
 import './lesson.css'
 
 export default function LessonPage({ track, lesson }: { track: Track; lesson: Lesson }) {
@@ -100,7 +100,7 @@ export default function LessonPage({ track, lesson }: { track: Track; lesson: Le
       {lesson.sections.map((sec, i) => (
         <a key={sec.heading} href={`#section-${i + 1}`}>
           <span className="toc-num">{i + 1}</span>
-          {sec.heading}
+          <span>{renderInline(sec.heading)}</span>
         </a>
       ))}
       <div className="toc-divider" />
@@ -123,9 +123,10 @@ export default function LessonPage({ track, lesson }: { track: Track; lesson: Le
     </nav>
   )
 
-  const xrayInfo = lesson.xray && Object.hasOwn(VisualizerRegistry, lesson.xray)
-    ? VisualizerRegistry[lesson.xray]
-    : undefined
+  const xrayInfo =
+    lesson.xray && Object.hasOwn(VisualizerRegistry, lesson.xray)
+      ? VisualizerRegistry[lesson.xray]
+      : undefined
 
   return (
     <div className="lesson-shell">
@@ -275,8 +276,8 @@ export default function LessonPage({ track, lesson }: { track: Track; lesson: Le
               </span>
             </div>
 
-            <h1>{lesson.title}</h1>
-            <p className="lesson-overview">{lesson.overview}</p>
+            <h1>{renderInline(lesson.title)}</h1>
+            <p className="lesson-overview">{renderInline(lesson.overview)}</p>
 
             <div className="topic-chips" aria-label="Topics covered">
               {lesson.topics.map((topic) => (
@@ -290,13 +291,13 @@ export default function LessonPage({ track, lesson }: { track: Track; lesson: Le
               <h2>What you will learn today</h2>
               <ul>
                 {lesson.objectives.map((obj) => (
-                  <li key={obj}>{obj}</li>
+                  <li key={obj}>{renderInline(obj)}</li>
                 ))}
               </ul>
               {lesson.prerequisites && (
                 <p className="prereq-note">
                   <strong>Builds on:</strong>
-                  <span>{lesson.prerequisites}</span>
+                  <span>{renderInline(lesson.prerequisites)}</span>
                 </p>
               )}
             </div>
@@ -331,17 +332,17 @@ export default function LessonPage({ track, lesson }: { track: Track; lesson: Le
             <section className="tutorial-section" id={`section-${i + 1}`} key={sec.heading}>
               <h2>
                 <span className="sec-num">{two(i + 1)}</span>
-                {sec.heading}
+                <span>{renderInline(sec.heading)}</span>
               </h2>
               <div className="prose">
                 {sec.body.map((para, pi) => (
-                  <p key={pi}>{para}</p>
+                  <p key={pi}>{renderInline(para)}</p>
                 ))}
               </div>
               {sec.points && (
                 <ul className="prose-list">
                   {sec.points.map((pt, pi) => (
-                    <li key={pi}>{pt}</li>
+                    <li key={pi}>{renderInline(pt)}</li>
                   ))}
                 </ul>
               )}
@@ -356,7 +357,7 @@ export default function LessonPage({ track, lesson }: { track: Track; lesson: Le
                     <thead>
                       <tr>
                         {sec.table.columns.map((col) => (
-                          <th key={col}>{col}</th>
+                          <th key={col}>{renderInline(col)}</th>
                         ))}
                       </tr>
                     </thead>
@@ -364,7 +365,7 @@ export default function LessonPage({ track, lesson }: { track: Track; lesson: Le
                       {sec.table.rows.map((row, ri) => (
                         <tr key={ri}>
                           {row.map((cell, ci) => (
-                            <td key={ci}>{cell}</td>
+                            <td key={ci}>{renderInline(cell)}</td>
                           ))}
                         </tr>
                       ))}
@@ -390,15 +391,15 @@ export default function LessonPage({ track, lesson }: { track: Track; lesson: Le
           </div>
 
           <section className="example-card" id="worked-example">
-            <h2>{lesson.workedExample.title}</h2>
-            <p className="example-scenario">{lesson.workedExample.scenario}</p>
+            <h2>{renderInline(lesson.workedExample.title)}</h2>
+            <p className="example-scenario">{renderInline(lesson.workedExample.scenario)}</p>
             <ol className="walk-steps">
               {lesson.workedExample.steps.map((step, i) => (
                 <li className="walk-step" key={step.label}>
                   <span className="walk-index">{i + 1}</span>
                   <div>
-                    <h3>{step.label}</h3>
-                    <p>{step.detail}</p>
+                    <h3>{renderInline(step.label)}</h3>
+                    <p>{renderInline(step.detail)}</p>
                     {step.code && (
                       <CodeBlock
                         language={step.language || lesson.workedExample.solution.language}
@@ -416,7 +417,7 @@ export default function LessonPage({ track, lesson }: { track: Track; lesson: Le
             />
             <div className="example-result">
               <strong>Expected result &amp; why it works</strong>
-              {lesson.workedExample.result}
+              {renderInline(lesson.workedExample.result)}
             </div>
           </section>
 
@@ -425,8 +426,8 @@ export default function LessonPage({ track, lesson }: { track: Track; lesson: Le
             <div className="mistake-grid">
               {lesson.mistakes.map((m) => (
                 <article className="mistake-card" key={m.title}>
-                  <h3>{m.title}</h3>
-                  <p>{m.why}</p>
+                  <h3>{renderInline(m.title)}</h3>
+                  <p>{renderInline(m.why)}</p>
                   {m.wrong && m.right && (
                     <div className="mistake-pair">
                       <CodeBlock
@@ -444,7 +445,7 @@ export default function LessonPage({ track, lesson }: { track: Track; lesson: Le
                     </div>
                   )}
                   <p className="mistake-fix">
-                    <strong>How to fix it:</strong> {m.fix}
+                    <strong>How to fix it:</strong> {renderInline(m.fix)}
                   </p>
                 </article>
               ))}
@@ -457,7 +458,7 @@ export default function LessonPage({ track, lesson }: { track: Track; lesson: Le
               {lesson.recap.map((item) => (
                 <li key={item}>
                   <CircleCheck size={16} />
-                  <span>{item}</span>
+                  <span>{renderInline(item)}</span>
                 </li>
               ))}
             </ul>
@@ -479,8 +480,8 @@ export default function LessonPage({ track, lesson }: { track: Track; lesson: Le
           <div className="task-stack">
             {lesson.tasks.map((task, ti) => (
               <article className="task-card" key={task.title}>
-                <h3>{task.title}</h3>
-                <p className="task-prompt">{task.prompt}</p>
+                <h3>{renderInline(task.title)}</h3>
+                <p className="task-prompt">{renderInline(task.prompt)}</p>
                 <ol className="task-steps">
                   {task.steps.map((step, si) => {
                     const k = `${ti}-${si}`
@@ -493,14 +494,14 @@ export default function LessonPage({ track, lesson }: { track: Track; lesson: Le
                             checked={isChecked}
                             onChange={() => toggleTask(ti, si)}
                           />
-                          <span>{step}</span>
+                          <span>{renderInline(step)}</span>
                         </label>
                       </li>
                     )
                   })}
                 </ol>
                 <div className="task-expected">
-                  <strong>How to verify your result:</strong> {task.expected}
+                  <strong>How to verify your result:</strong> {renderInline(task.expected)}
                 </div>
                 {task.reference && (
                   <details className="ref-disclosure">
@@ -509,7 +510,7 @@ export default function LessonPage({ track, lesson }: { track: Track; lesson: Le
                       <ChevronDown size={16} />
                     </summary>
                     <div className="ref-body">
-                      <p>{task.reference.note}</p>
+                      <p>{renderInline(task.reference.note)}</p>
                       <CodeBlock
                         label={task.reference.label}
                         language={task.reference.language}
@@ -546,7 +547,7 @@ export default function LessonPage({ track, lesson }: { track: Track; lesson: Le
                   <article className="quiz-card" key={q.question}>
                     <p className="quiz-q">
                       <span>Q{qi + 1}</span>
-                      {q.question}
+                      {renderInline(q.question)}
                     </p>
                     <div className="quiz-options">
                       {q.options.map((opt, oi) => {
@@ -562,7 +563,7 @@ export default function LessonPage({ track, lesson }: { track: Track; lesson: Le
                             }
                             onClick={() => answerQuestion(qi, oi)}
                           >
-                            <span>{opt}</span>
+                            <span>{renderInline(opt)}</span>
                             {isRight && <Check size={16} />}
                           </button>
                         )
@@ -571,7 +572,7 @@ export default function LessonPage({ track, lesson }: { track: Track; lesson: Le
                     {revealed && (
                       <p className="quiz-explain">
                         <strong>{chosen === q.correct ? 'Correct. ' : 'Not quite. '}</strong>
-                        {q.explanation}
+                        {renderInline(q.explanation)}
                       </p>
                     )}
                   </article>
@@ -609,7 +610,7 @@ export default function LessonPage({ track, lesson }: { track: Track; lesson: Le
             </div>
             {lesson.nextPreview && nextLesson && (
               <p className="next-preview">
-                <strong>Up next — Day {two(nextLesson.day)}:</strong> {lesson.nextPreview}
+                <strong>Up next — Day {two(nextLesson.day)}:</strong> {renderInline(lesson.nextPreview)}
               </p>
             )}
             <div className="complete-nav">
@@ -638,7 +639,7 @@ export default function LessonPage({ track, lesson }: { track: Track; lesson: Le
                   <ScanLine size={20} />
                   <div className="resource-body">
                     <h3>Optional visual explorer: {xrayInfo.name}</h3>
-                    <p>{lesson.xrayNote || xrayInfo.description}</p>
+                    <p>{renderInline(lesson.xrayNote || xrayInfo.description)}</p>
                   </div>
                   <Link className="btn" to={'/x-ray/' + lesson.xray}>
                     Open X-Ray

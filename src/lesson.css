@@ -172,6 +172,10 @@
   background: var(--wash);
   color: var(--accent);
 }
+.toc-links a .inline-code {
+  padding: 0 3px;
+  font-size: 0.9em;
+}
 .toc-links a .toc-num {
   font: 500 11px/1.55 var(--mono);
   color: var(--muted);
@@ -427,6 +431,33 @@
   font: 600 14px var(--mono);
   color: var(--accent);
   flex-shrink: 0;
+}
+.inline-code {
+  font: 500 0.87em/1.35 var(--mono);
+  background: var(--wash);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 1px 5px;
+  overflow-wrap: anywhere;
+}
+.quiz-option.right .inline-code,
+.quiz-option.wrong .inline-code {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  border-color: color-mix(in srgb, currentColor 25%, transparent);
+  color: inherit;
+}
+.prose strong,
+.prose-list strong,
+.objectives-card li strong,
+.walk-step p strong,
+.mistake-card p strong,
+.recap-list strong,
+.task-prompt strong,
+.task-check strong,
+.quiz-explain strong {
+  color: var(--text);
+  font-weight: 630;
 }
 .prose {
   display: grid;

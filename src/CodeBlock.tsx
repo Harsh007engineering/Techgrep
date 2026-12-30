@@ -113,6 +113,36 @@ function highlight(source: string, language: CodeLang): ReactNode[] {
   return nodes
 }
 
+/** Safely render inline `code`, **bold**, and *italic* without HTML injection. */
+export function renderInline(text: string): ReactNode {
+  if (!text.includes('`') && !text.includes('*')) return text
+  const parts: ReactNode[] = []
+  const re = /(`[^`\n]+`|\*\*(?:`[^`\n]+`|[^*\n])+?\*\*|(?<!\*)\*(?!\s)(?:`[^`\n]+`|[^*\n])+?(?<!\s)\*(?!\*))/g
+  let last = 0
+  let key = 0
+  for (const m of text.matchAll(re)) {
+    const start = m.index ?? 0
+    if (start > last) parts.push(text.slice(last, start))
+    const tok = m[0]
+    if (tok.startsWith('`') && tok.endsWith('`')) {
+      parts.push(
+        <code className="inline-code" key={key++}>
+          {tok.slice(1, -1)}
+        </code>,
+      )
+    } else if (tok.startsWith('**') && tok.endsWith('**')) {
+      parts.push(<strong key={key++}>{renderInline(tok.slice(2, -2))}</strong>)
+    } else if (tok.startsWith('*') && tok.endsWith('*')) {
+      parts.push(<em key={key++}>{renderInline(tok.slice(1, -1))}</em>)
+    } else {
+      parts.push(tok)
+    }
+    last = start + tok.length
+  }
+  if (last < text.length) parts.push(text.slice(last))
+  return parts
+}
+
 export function CodeBlock({
   label,
   language,
@@ -179,7 +209,7 @@ export function CodeBlock({
           <pre>{output}</pre>
         </div>
       )}
-      {explanation && <figcaption>{explanation}</figcaption>}
+      {explanation && <figcaption>{renderInline(explanation)}</figcaption>}
     </figure>
   )
 }
