@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import {
   ArrowRight,
-  Map,
   ArrowUpRight,
   ChevronRight,
   Check,
@@ -14,12 +13,16 @@ import {
   ScanLine,
   Clock3,
   Search,
+  BookOpen,
+  Code2,
 } from 'lucide-react'
 import { TrackRegistry, flagship, isLive, liveTracks, liveTrack } from './tracks'
 import { TrackIcon, Meta, Brand } from './ui'
 import { route, two, type Track } from './types'
 import { isDayStarted, useProgress, type RecordDay } from './progress'
 import { VisualizerRegistry, Visualizer } from './xray'
+import { handbookParts, chaptersByPart, handbookChapters } from './handbook/content'
+import './handbook/handbook.css'
 
 function Start({ track = flagship }: { track?: Track }) {
   const { p, next, completed } = useProgress(track)
@@ -93,7 +96,7 @@ export function Home() {
         <div className="wrap hero-layout">
           <div className="hero-copy">
             <div className="eyebrow">
-              <span className="blue-line"></span>Featured track
+              <span className="blue-line"></span>CodeWithHarry Handbook + 90-Day Track
             </div>
             <h1>
               Full-Stack Web
@@ -101,16 +104,21 @@ export function Home() {
               Development
             </h1>
             <p>
-              Learn from HTML fundamentals to full-stack MERN applications across 90 structured daily
-              tutorials, worked examples, and topic-aligned practice.
+              Study every chapter and example from <strong>The Ultimate Web Development Handbook</strong>{' '}
+              (278 pages, {handbookChapters.length} chapters) with a built-in live code runner — paired
+              with 90 structured daily tutorials.
             </p>
             <Meta track={flagship} />
             <div className="row hero-actions">
-              <Start />
-              <Link to={route(flagship.slug)} className="btn big">
-                <Map />
-                View roadmap
+              <Link to="/handbook" className="btn primary big">
+                <BookOpen />
+                Open Handbook
               </Link>
+              <Link to="/playground" className="btn big">
+                <Code2 />
+                Live Playground
+              </Link>
+              <Start />
             </div>
           </div>
           <div className="art">
@@ -122,6 +130,29 @@ export function Home() {
               fetchPriority="high"
             />
           </div>
+        </div>
+      </section>
+      <section className="wrap home-hb">
+        <div className="section-head">
+          <h2>The Ultimate Web Development Handbook</h2>
+          <Link className="text-link" to="/handbook">
+            Browse all {handbookChapters.length} chapters <ArrowRight />
+          </Link>
+        </div>
+        <div className="home-hb-grid">
+          {handbookParts.map((part) => {
+            const first = chaptersByPart(part.id)[0]
+            return (
+              <Link key={part.id} to={`/handbook/${first.slug}`} className="home-hb-card">
+                <span className="hb-part-pages">{part.pages}</span>
+                <h3>{part.title}</h3>
+                <p>{part.description}</p>
+                <span className="text-link" style={{ fontSize: 13 }}>
+                  {chaptersByPart(part.id).length} chapters · Run live <ArrowRight size={14} />
+                </span>
+              </Link>
+            )
+          })}
         </div>
       </section>
       <section className="wrap explore">

@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Bookmark,
+  BookOpen,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -22,7 +23,9 @@ import { storageWarning, update, useProgress } from './progress'
 import { VisualizerRegistry } from './xray'
 import { progressPath } from './tracks'
 import { CodeBlock, renderInline } from './CodeBlock'
+import { chaptersForDay } from './handbook/content'
 import './lesson.css'
+import './handbook/handbook.css'
 
 export default function LessonPage({ track, lesson }: { track: Track; lesson: Lesson }) {
   const day = lesson.day
@@ -127,6 +130,7 @@ export default function LessonPage({ track, lesson }: { track: Track; lesson: Le
     lesson.xray && Object.hasOwn(VisualizerRegistry, lesson.xray)
       ? VisualizerRegistry[lesson.xray]
       : undefined
+  const relatedHandbook = chaptersForDay(day)
 
   return (
     <div className="lesson-shell">
@@ -322,6 +326,22 @@ export default function LessonPage({ track, lesson }: { track: Track; lesson: Le
               </a>
             </div>
           </header>
+
+          {relatedHandbook.length > 0 && (
+            <div className="hb-lesson-strip" aria-label="Handbook chapters for this day">
+              <span className="hb-lesson-strip-head">
+                <BookOpen size={15} />
+                Handbook &amp; live runner:
+              </span>
+              <div className="hb-lesson-strip-links">
+                {relatedHandbook.map((ch) => (
+                  <Link key={ch.slug} to={`/handbook/${ch.slug}`} className="hb-day-pill">
+                    Ch. {two(ch.order)} · {ch.title.replace(/`/g, '')}
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="part-header">
             <span className="part-badge">Part 1 · Learn</span>
