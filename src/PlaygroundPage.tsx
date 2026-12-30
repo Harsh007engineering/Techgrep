@@ -1,6 +1,12 @@
 import { Link, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, BookOpen, Code2 } from 'lucide-react'
-import { handbookChapters, handbookParts, findChapter } from './handbook/content'
+import {
+  findChapter,
+  handbookChapters,
+  handbookParts,
+  topicUrl,
+  trackUrl,
+} from './handbook/content'
 import { CodePlayground } from './runner/CodePlayground'
 import { two } from './types'
 import './handbook/handbook.css'
@@ -8,7 +14,7 @@ import './handbook/handbook.css'
 export function PlaygroundPage() {
   const [params, setParams] = useSearchParams()
   const presetSlug = params.get('preset') || 'flexbox-in-css'
-  const chapter = findChapter(presetSlug) || handbookChapters[0]
+  const topic = findChapter(presetSlug) || handbookChapters[0]
 
   return (
     <main className="pg-page">
@@ -16,21 +22,22 @@ export function PlaygroundPage() {
         <div>
           <div className="eyebrow">
             <Code2 size={15} />
-            Interactive In-Browser Runner
+            Interactive In-Browser IDE
           </div>
           <h1>Live Code Playground</h1>
           <p className="lead" style={{ maxWidth: 680 }}>
-            Test, edit, and run any example from <strong>The Ultimate Web Development Handbook</strong>{' '}
-            directly in your browser — HTML/CSS/JS live preview, JavaScript console, Node &amp; Express
-            route tester, and MongoDB shell powered by <code>mingo</code>.
+            Edit, format, and execute any example from the{' '}
+            <strong>Full-Stack Web Development Handbook</strong> directly in your browser — live
+            HTML/CSS/JS preview, JavaScript console, isolated Node.js &amp; Express HTTP tester, and
+            MongoDB shell powered by <code>mingo</code>.
           </p>
         </div>
         <div className="row">
-          <Link className="btn" to={`/handbook/${chapter.slug}`}>
+          <Link className="btn" to={topicUrl(topic.slug)}>
             <BookOpen size={15} />
-            Read Ch. {two(chapter.order)}
+            Read Topic {two(topic.order)}
           </Link>
-          <Link className="btn" to="/handbook">
+          <Link className="btn" to={trackUrl()}>
             <ArrowLeft size={15} />
             All Chapters
           </Link>
@@ -42,16 +49,16 @@ export function PlaygroundPage() {
           Load Handbook Example:
           <select
             id="pg-preset"
-            value={chapter.slug}
+            value={topic.slug}
             onChange={(e) => setParams({ preset: e.target.value })}
           >
             {handbookParts.map((part) => (
-              <optgroup key={part.id} label={`${part.title} (${part.pages})`}>
+              <optgroup key={part.id} label={`Chapter ${part.order}: ${part.title}`}>
                 {handbookChapters
                   .filter((c) => c.part === part.id)
                   .map((c) => (
                     <option key={c.slug} value={c.slug}>
-                      Ch. {two(c.order)} — {c.title.replace(/`/g, '')} ({c.sandbox.mode.toUpperCase()})
+                      Topic {two(c.order)} — {c.title.replace(/`/g, '')} ({c.sandbox.mode.toUpperCase()})
                     </option>
                   ))}
               </optgroup>
@@ -61,10 +68,11 @@ export function PlaygroundPage() {
       </div>
 
       <CodePlayground
-        key={chapter.slug}
-        spec={chapter.sandbox}
-        title={chapter.sandbox.title}
-        description={chapter.sandbox.description}
+        key={topic.slug}
+        spec={topic.sandbox}
+        title={topic.sandbox.title}
+        description={topic.sandbox.description}
+        persistKey={`playground:${topic.slug}`}
         fullHeight
       />
     </main>

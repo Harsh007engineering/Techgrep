@@ -6,7 +6,7 @@ import { Brand, Modal } from './ui'
 import { route, two } from './types'
 import { read, importProgress, download, validate, storageWarning } from './progress'
 import { VisualizerRegistry } from './xray'
-import { handbookChapters } from './handbook/content'
+import { handbookChapters, handbookTracks, topicUrl, trackUrl } from './handbook/content'
 
 const links = [
   ['/', 'Home'],
@@ -34,7 +34,7 @@ export function Navigation({ dark, toggle }: { dark: boolean; toggle: () => void
     return () => window.removeEventListener('keydown', keys, true)
   }, [modal])
   const close = () => open('')
-  const isStudio = loc.pathname.includes('/day-') || /^\/handbook\/.+/.test(loc.pathname)
+  const isStudio = loc.pathname.includes('/day-') || /^\/handbook\/[^/]+\/[^/]+/.test(loc.pathname)
   const activeTrack = liveTrack(
     loc.pathname.split('/')[2] || new URLSearchParams(loc.search).get('track') || '',
   )
@@ -130,11 +130,19 @@ function Palette({ close }: { close: () => void }) {
       path: '/x-ray/' + id,
       kind: 'X-Ray',
     })),
+    ...handbookTracks
+      .filter((t) => t.status === 'live')
+      .map((t) => ({
+        label: t.title + ' Handbook',
+        path: trackUrl(t.slug),
+        kind: 'Handbook Track',
+        extra: t.description + ' ' + t.tags.join(' '),
+      })),
     ...handbookChapters.map((c) => ({
-      label: 'Ch. ' + two(c.order) + ' · ' + c.title.replace(/`/g, ''),
-      path: '/handbook/' + c.slug,
+      label: 'Topic ' + two(c.order) + ' · ' + c.title.replace(/`/g, ''),
+      path: topicUrl(c.slug),
       kind: 'Handbook',
-      extra: c.part + ' ' + c.pages + ' ' + c.summary,
+      extra: c.part + ' ' + c.summary,
     })),
   ].filter((x) =>
     (x.label + ' ' + x.kind + ' ' + ('extra' in x ? x.extra : ''))

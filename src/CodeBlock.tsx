@@ -59,7 +59,7 @@ const JS_KEYWORDS = new Set([
 const TOKEN_RE =
   /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->|#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:\.\d+)?(?:px|rem|em|vh|vw|%|ms|s|fr|deg)?\b|\b[A-Za-z_$][\w$]*\b|<\/?[A-Za-z][\w-]*|\/>)/g
 
-function highlight(source: string, language: CodeLang): ReactNode[] {
+export function highlight(source: string, language: CodeLang): ReactNode[] {
   if (language === 'text') return [source]
   const nodes: ReactNode[] = []
   let last = 0

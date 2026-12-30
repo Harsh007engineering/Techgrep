@@ -21,7 +21,13 @@ import { TrackIcon, Meta, Brand } from './ui'
 import { route, two, type Track } from './types'
 import { isDayStarted, useProgress, type RecordDay } from './progress'
 import { VisualizerRegistry, Visualizer } from './xray'
-import { handbookParts, chaptersByPart, handbookChapters } from './handbook/content'
+import {
+  handbookParts,
+  chaptersByPart,
+  handbookChapters,
+  topicUrl,
+  trackUrl,
+} from './handbook/content'
 import './handbook/handbook.css'
 
 function Start({ track = flagship }: { track?: Track }) {
@@ -96,7 +102,7 @@ export function Home() {
         <div className="wrap hero-layout">
           <div className="hero-copy">
             <div className="eyebrow">
-              <span className="blue-line"></span>CodeWithHarry Handbook + 90-Day Track
+              <span className="blue-line"></span>Interactive Handbook + 90-Day Track
             </div>
             <h1>
               Full-Stack Web
@@ -104,9 +110,10 @@ export function Home() {
               Development
             </h1>
             <p>
-              Study every chapter and example from <strong>The Ultimate Web Development Handbook</strong>{' '}
-              (278 pages, {handbookChapters.length} chapters) with a built-in live code runner — paired
-              with 90 structured daily tutorials.
+              Master HTML5, CSS3, JavaScript, Node.js, Express, and MongoDB through Techgrep&apos;s{' '}
+              <strong>Full-Stack Web Development Handbook</strong> ({handbookParts.length} chapters,{' '}
+              {handbookChapters.length} guided topics) with a built-in live code editor — paired with
+              90 structured daily tutorials.
             </p>
             <Meta track={flagship} />
             <div className="row hero-actions">
@@ -134,21 +141,21 @@ export function Home() {
       </section>
       <section className="wrap home-hb">
         <div className="section-head">
-          <h2>The Ultimate Web Development Handbook</h2>
-          <Link className="text-link" to="/handbook">
-            Browse all {handbookChapters.length} chapters <ArrowRight />
+          <h2>Full-Stack Web Development Handbook</h2>
+          <Link className="text-link" to={trackUrl()}>
+            Explore all {handbookParts.length} chapters <ArrowRight />
           </Link>
         </div>
         <div className="home-hb-grid">
           {handbookParts.map((part) => {
             const first = chaptersByPart(part.id)[0]
             return (
-              <Link key={part.id} to={`/handbook/${first.slug}`} className="home-hb-card">
-                <span className="hb-part-pages">{part.pages}</span>
+              <Link key={part.id} to={topicUrl(first.slug)} className="home-hb-card">
+                <span className="hb-part-pages">Chapter {part.order}</span>
                 <h3>{part.title}</h3>
                 <p>{part.description}</p>
                 <span className="text-link" style={{ fontSize: 13 }}>
-                  {chaptersByPart(part.id).length} chapters · Run live <ArrowRight size={14} />
+                  {chaptersByPart(part.id).length} topics · Run live <ArrowRight size={14} />
                 </span>
               </Link>
             )
