@@ -1,7 +1,10 @@
+import { instrumentLoopGuard } from './loopGuard'
+
 export type ConsoleEntry = {
   level: 'log' | 'info' | 'warn' | 'error' | 'alert' | 'system'
   args: string[]
   ts: number
+  line?: number
 }
 
 const escapeScriptEnd = (code: string) => code.replace(/<\/script/gi, '<\\/script')
@@ -20,14 +23,44 @@ export function buildWebSrcDoc(opts: {
   const safeStorage = JSON.stringify(initialStorage)
   const isFullDoc = mode === 'web' && /<!doctype\s+html|<html[\s>]/i.test(html)
 
+  // Instrument loops so accidental infinite loops abort safely instead of freezing the tab.
+  // Wrap in Function only on syntax check failure? No — instrumentLoopGuard preserves line numbers
+  // because it only inserts inline statements inside loop headers without adding newlines!
+  const guardedJs = js.trim() ? instrumentLoopGuard(js, '__tgTick') : ''
+
   const bridgeScript = `
 <script>
 (function () {
   var RUN_ID = ${safeRunId};
+  var __tgStart = Date.now();
+  var __tgCount = 0;
+  window.__tgTick = function () {
+    __tgCount++;
+    if (__tgCount > 250000 || Date.now() - __tgStart > 1200) {
+      throw new Error('Execution halted: possible infinite loop (> 1.2s or 250k iterations).');
+    }
+  };
+  window.__tgUserScriptLineOffset = 0;
   function send(type, payload) {
     try {
       parent.postMessage({ __techgrepRunner: true, runId: RUN_ID, type: type, payload: payload }, '*');
     } catch (e) {}
+  }
+  function extractLine(errOrEvent) {
+    if (errOrEvent && typeof errOrEvent.lineno === 'number' && errOrEvent.lineno > 0) {
+      var raw = errOrEvent.lineno;
+      if (window.__tgUserScriptLineOffset && raw > window.__tgUserScriptLineOffset) {
+        return raw - window.__tgUserScriptLineOffset;
+      }
+      return raw;
+    }
+    var stack = errOrEvent && errOrEvent.stack ? String(errOrEvent.stack) : '';
+    var m = stack.match(/<anonymous>:(\\d+):\\d+/) || stack.match(/about:srcdoc:(\\d+):\\d+/);
+    if (m) {
+      var ln = parseInt(m[1], 10);
+      if (ln > 2) return ln - 2;
+    }
+    return undefined;
   }
   function fmt(v, depth) {
     if (depth === undefined) depth = 0;
@@ -38,7 +71,7 @@ export function buildWebSrcDoc(opts: {
     if (typeof v === 'symbol') return v.toString();
     if (typeof v === 'function') return '[Function: ' + (v.name || 'anonymous') + ']';
     if (v instanceof Error) return v.name + ': ' + v.message;
-    if (v instanceof Node) {
+    if (typeof Node !== 'undefined' && v instanceof Node) {
       if (v.nodeType === 9) return '#document (' + (document.title || 'untitled') + ')';
       if (v.nodeType === 1) {
         var tag = v.tagName.toLowerCase();
@@ -69,7 +102,7 @@ export function buildWebSrcDoc(opts: {
     }
   }
 
-  // In-memory storage shim for opaque sandboxed iframes (so localStorage examples work live)
+  // In-memory storage shim for opaque sandboxed iframes (so localStorage examples run live)
   var memStore = {};
   var init = ${safeStorage};
   for (var k in init) { if (Object.prototype.hasOwnProperty.call(init, k)) memStore[k] = String(init[k]); }
@@ -94,7 +127,11 @@ export function buildWebSrcDoc(opts: {
     console[level] = function () {
       var args = [];
       for (var i = 0; i < arguments.length; i++) args.push(fmt(arguments[i]));
-      send('console', { level: level, args: args, ts: Date.now() });
+      var line = undefined;
+      if (level === 'error' && arguments[0] instanceof Error) {
+        line = extractLine(arguments[0]);
+      }
+      send('console', { level: level, args: args, ts: Date.now(), line: line });
       try { orig.apply(console, arguments); } catch (e) {}
     };
   });
@@ -112,28 +149,50 @@ export function buildWebSrcDoc(opts: {
   };
 
   window.addEventListener('error', function (e) {
-    send('console', { level: 'error', args: [e.message || 'Runtime error'], ts: Date.now() });
+    var msg = e.message || 'Runtime error';
+    var line = extractLine(e);
+    send('console', {
+      level: 'error',
+      args: [line ? 'Line ' + line + ': ' + msg : msg],
+      ts: Date.now(),
+      line: line
+    });
   });
   window.addEventListener('unhandledrejection', function (e) {
-    send('console', { level: 'error', args: ['Unhandled Promise rejection: ' + fmt(e.reason)], ts: Date.now() });
+    var reason = e.reason;
+    var line = reason instanceof Error ? extractLine(reason) : undefined;
+    send('console', {
+      level: 'error',
+      args: ['Unhandled Promise rejection: ' + fmt(reason)],
+      ts: Date.now(),
+      line: line
+    });
   });
 
-  // Track active timers so the UI can note completion or stop cleanly
+  // Track active timers so Stop clears intervals and pending timeouts cleanly
   var origSetInterval = window.setInterval.bind(window);
+  var origSetTimeout = window.setTimeout.bind(window);
   var intervalIds = [];
+  var timeoutIds = [];
   window.setInterval = function () {
     var id = origSetInterval.apply(window, arguments);
     intervalIds.push(id);
     return id;
   };
+  window.setTimeout = function () {
+    var id = origSetTimeout.apply(window, arguments);
+    timeoutIds.push(id);
+    return id;
+  };
   window.addEventListener('message', function (e) {
     if (e.data && e.data.type === 'clearTimers') {
       intervalIds.forEach(function (id) { clearInterval(id); });
+      timeoutIds.forEach(function (id) { clearTimeout(id); });
       intervalIds = [];
+      timeoutIds = [];
     }
   });
 
-  // Prevent accidental top-level navigation inside preview when user clicks example links
   document.addEventListener('click', function (e) {
     var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
     if (!a) return;
@@ -144,9 +203,13 @@ export function buildWebSrcDoc(opts: {
       send('console', { level: 'system', args: ['Link action: ' + href], ts: Date.now() });
       return;
     }
-    if (!e.defaultPrevented && /^https?:|^about\.html/i.test(href)) {
+    if (!e.defaultPrevented && /^https?:|^about\\.html/i.test(href)) {
       e.preventDefault();
-      send('console', { level: 'system', args: ['Navigation preview blocked inside sandbox -> ' + href + (a.target === '_blank' ? ' (target="_blank")' : '')], ts: Date.now() });
+      send('console', {
+        level: 'system',
+        args: ['Navigation preview blocked inside sandbox -> ' + href + (a.target === '_blank' ? ' (target="_blank")' : '')],
+        ts: Date.now()
+      });
     }
   }, false);
 
@@ -166,13 +229,18 @@ export function buildWebSrcDoc(opts: {
     }
   }, false);
 
+  window.__tgReportDone = function () {
+    send('done', { durationMs: Date.now() - __tgStart });
+  };
   send('ready', {});
 })();
 <\/script>`
 
+  // Compute exact line offset for error messages by executing user JS via new Function or inline script
+  const encodedJs = JSON.stringify(escapeScriptEnd(guardedJs))
   const userJsBlock = js.trim()
-    ? `\n<script>\ntry {\n${escapeScriptEnd(js)}\n} catch (err) {\n  console.error(err);\n}\n<\/script>`
-    : ''
+    ? `\n<script>\ntry {\n  var __tgUserFn = new Function(${encodedJs});\n  __tgUserFn();\n} catch (err) {\n  var __m = err && err.stack ? String(err.stack).match(/<anonymous>:(\\d+):\\d+/) : null;\n  var __ln = __m ? Math.max(1, parseInt(__m[1], 10) - 2) : undefined;\n  var __msg = err && err.message ? err.name + ': ' + err.message : String(err);\n  console.error(__ln ? 'Line ' + __ln + ': ' + __msg : __msg);\n} finally {\n  if (window.__tgReportDone) window.__tgReportDone();\n}\n<\/script>`
+    : `\n<script>if (window.__tgReportDone) window.__tgReportDone();<\/script>`
 
   if (mode === 'js') {
     const bg = dark ? '#16191e' : '#ffffff'
@@ -194,7 +262,6 @@ ${userJsBlock}
 
   if (isFullDoc) {
     let doc = html
-    // Inject bridge right after <head> (or before </head> / start)
     if (/<head[^>]*>/i.test(doc)) {
       doc = doc.replace(/<head[^>]*>/i, (m) => `${m}\n${bridgeScript}\n${styleTag}`)
     } else if (/<\/head>/i.test(doc)) {
@@ -202,12 +269,10 @@ ${userJsBlock}
     } else {
       doc = `${bridgeScript}\n${styleTag}\n${doc}`
     }
-    if (userJsBlock) {
-      if (/<\/body>/i.test(doc)) {
-        doc = doc.replace(/<\/body>/i, `${userJsBlock}\n</body>`)
-      } else {
-        doc = `${doc}\n${userJsBlock}`
-      }
+    if (/<\/body>/i.test(doc)) {
+      doc = doc.replace(/<\/body>/i, `${userJsBlock}\n</body>`)
+    } else {
+      doc = `${doc}\n${userJsBlock}`
     }
     return doc
   }
