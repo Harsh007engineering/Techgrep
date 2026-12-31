@@ -51,6 +51,21 @@ function subscribe(fn: () => void) {
   }
 }
 
+export function readHandbookProgress(): HandbookProgress {
+  return load()
+}
+
+export function applyHandbookProgress(next: HandbookProgress) {
+  save({
+    completed: next.completed && typeof next.completed === 'object' ? { ...next.completed } : {},
+    bookmarks: next.bookmarks && typeof next.bookmarks === 'object' ? { ...next.bookmarks } : {},
+    quizAnswers:
+      next.quizAnswers && typeof next.quizAnswers === 'object' ? { ...next.quizAnswers } : {},
+    last: typeof next.last === 'string' ? next.last : undefined,
+    lastTrack: typeof next.lastTrack === 'string' ? next.lastTrack : undefined,
+  })
+}
+
 export function useHandbookProgress() {
   const progress = useSyncExternalStore(subscribe, load, load)
   return {
