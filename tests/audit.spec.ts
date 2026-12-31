@@ -50,7 +50,7 @@ for (const [view, width, height] of [
   ['tablet', 900, 1030],
   ['mobile', 390, 844],
 ] as const) {
-  for (const mode of ['light', 'dark']) {
+  for (const mode of ['light', 'dark', 'reading']) {
     test(`Layout audit · ${view} · ${mode}`, async ({ page }) => {
       test.setTimeout(180000)
       const issues = collectErrors(page)

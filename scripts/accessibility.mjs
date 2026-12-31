@@ -44,9 +44,9 @@ try {
       console.log('ISSUE', label, id, nodes.length, nodes[0].target, nodes[0].failureSummary?.slice(0, 200))
     }
   }
-  for (const mode of ['light', 'dark']) {
+  for (const mode of ['light', 'dark', 'reading']) {
     await page.setViewportSize(
-      mode === 'light' ? { width: 1400, height: 960 } : { width: 390, height: 844 },
+      mode === 'dark' ? { width: 390, height: 844 } : { width: 1400, height: 960 },
     )
     await page.goto(server.resolvedUrls.local[0])
     await page.evaluate((s) => {
@@ -77,7 +77,7 @@ try {
   }
   mkdirSync('artifacts', { recursive: true })
   writeFileSync('artifacts/accessibility.json', JSON.stringify(failures, null, 2))
-  console.log('Axe findings:', failures.length, 'across', 2 * (names.length + 3), 'page states')
+  console.log('Axe findings:', failures.length, 'across', 3 * (names.length + 3), 'page states')
   if (failures.length) process.exitCode = 1
 } finally {
   await browser.close()

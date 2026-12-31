@@ -35,11 +35,11 @@ test('Handbook opens on Learning Tracks page and drills into Chapters -> Topics'
   const issues = collectIssues(page)
   await page.goto('/handbook')
   await expect(page.locator('main h1')).toHaveText('Handbook Learning Tracks')
-  await expect(page.locator('.hb-track-card.live')).toHaveCount(1)
-  await expect(page.locator('.hb-track-card.planned')).toHaveCount(4)
+  await expect(page.locator('.hb-track-card.is-live')).toHaveCount(1)
+  await expect(page.locator('.hb-track-card.is-planned')).toHaveCount(4)
 
   // Must explicitly select Full-Stack Web Development track
-  await page.locator('.hb-track-card.live').click()
+  await page.locator('.hb-track-card.is-live').click()
   await expect(page).toHaveURL(/\/handbook\/full-stack-web-dev$/)
   await expect(page.locator('main h1')).toHaveText('Full-Stack Web Development')
   await expect(page.locator('.hb-breadcrumbs')).toContainText('Handbook')
@@ -105,10 +105,24 @@ test('Code editor supports edit+execute, infinite loop guard, font size, format,
   await page.getByRole('tab', { name: /Actual Output/ }).click()
 
   // Font size control
-  const readout = page.locator('.runner-font-readout')
-  await expect(readout).toHaveText('13px')
+  const fontSelect = page.getByLabel('Editor text size', { exact: true })
+  await expect(fontSelect).toHaveValue('13')
   await page.getByRole('button', { name: 'Increase font size' }).click()
-  await expect(readout).toHaveText('14px')
+  await expect(fontSelect).toHaveValue('14')
+
+  // Editor background theme selector
+  const themeSelect = page.getByLabel('Editor theme')
+  await themeSelect.selectOption('midnight')
+  await expect(page.locator('.runner-editor-wrap').first()).toHaveAttribute(
+    'data-editor-theme',
+    'midnight',
+  )
+  await themeSelect.selectOption('parchment')
+  await expect(page.locator('.runner-editor-wrap').first()).toHaveAttribute(
+    'data-editor-theme',
+    'parchment',
+  )
+  await themeSelect.selectOption('auto')
 
   // Keyboard shortcuts drawer
   await page.getByRole('button', { name: 'Keyboard shortcuts' }).click()
@@ -148,7 +162,7 @@ test('Code editor supports edit+execute, infinite loop guard, font size, format,
   await expect(page.locator('.cm-content').first()).toContainText('const x = 1 + 2;')
 
   // Reset restores original example
-  await page.getByRole('button', { name: 'Reset' }).click()
+  await page.getByRole('button', { name: 'Reset', exact: true }).click()
   await expect(page.locator('.runner-console')).toContainText('storedUser.name: Aarav')
   expect(issues.filter((m) => !m.includes('possible infinite loop'))).toEqual([])
 })
@@ -182,5 +196,44 @@ test('Playground loads presets across modes and 90-day lessons cross-link to Han
 
   await page.goto('/tracks/full-stack-web-dev/day-01')
   await expect(page.locator('.hb-lesson-strip')).toContainText('Introduction to HTML')
+  expect(issues).toEqual([])
+})
+
+test('Reading mode, text resizing, redesigned logo, and Google sync setup panel work cleanly', async ({
+  page,
+}) => {
+  const issues = collectIssues(page)
+  await page.goto('/')
+  await expect(page.locator('.brand-mark').first()).toBeVisible()
+
+  // Switch to Reading mode and confirm warm parchment background persists across reloads
+  await page.getByLabel('Switch to reading mode').click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'reading')
+  const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor)
+  expect(bg).toBe('rgb(243, 236, 221)')
+
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'reading')
+
+  // Open Handbook topic and test reading text resize persistence
+  await page.goto('/handbook/full-stack-web-dev/intro-to-html')
+  await page.getByRole('button', { name: 'Increase reading text size' }).click()
+  await expect(page.locator('.scale-reset')).toContainText('108%')
+  await page.reload()
+  await expect(page.locator('.scale-reset')).toContainText('108%')
+  await page.getByRole('button', { name: /Reading text size 108 percent/ }).click()
+  await expect(page.locator('.scale-reset')).toContainText('100%')
+
+  // Open Workspace modal and confirm honest Google sign-in setup notice (no secret/fake auth)
+  await page.getByLabel('Local profile and backups').click()
+  await expect(page.locator('.google-panel')).toBeVisible()
+  await expect(page.locator('.google-badge')).toHaveText(/Setup needed|Local only/)
+  await page.keyboard.press('Escape')
+
+  // Mobile theme switching inside Navigation modal
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByLabel('Navigation').click()
+  await page.locator('dialog').getByLabel('Switch to dark mode').click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   expect(issues).toEqual([])
 })
