@@ -24,7 +24,6 @@ import { VisualizerRegistry, Visualizer } from './xray'
 import {
   handbookParts,
   chaptersByPart,
-  handbookChapters,
   topicUrl,
   trackUrl,
 } from './handbook/content'
@@ -102,7 +101,7 @@ export function Home() {
         <div className="wrap hero-layout">
           <div className="hero-copy">
             <div className="eyebrow">
-              <span className="blue-line"></span>Interactive Handbook + 90-Day Track
+              <span className="blue-line"></span>Learn · Build · Run in the Browser
             </div>
             <h1>
               Full-Stack Web
@@ -110,10 +109,9 @@ export function Home() {
               Development
             </h1>
             <p>
-              Master HTML5, CSS3, JavaScript, Node.js, Express, and MongoDB through Techgrep&apos;s{' '}
-              <strong>Full-Stack Web Development Handbook</strong> ({handbookParts.length} chapters,{' '}
-              {handbookChapters.length} guided topics) with a built-in live code editor — paired with
-              90 structured daily tutorials.
+              Go from your first line of HTML to deployed full-stack apps. Learn core concepts step
+              by step, edit and run code live in the browser, explore visual models, and build real
+              MERN projects — all in one workspace.
             </p>
             <Meta track={flagship} />
             <div className="row hero-actions">
