@@ -23,6 +23,7 @@ import { storageWarning, update, useProgress } from './progress'
 import { VisualizerRegistry } from './xray'
 import { progressPath } from './tracks'
 import { CodeBlock, renderInline } from './CodeBlock'
+import { ReadingScaleControl } from './ui'
 import { chaptersForDay, topicUrl } from './handbook/content'
 import './lesson.css'
 import './handbook/handbook.css'
@@ -149,6 +150,7 @@ export default function LessonPage({ track, lesson }: { track: Track; lesson: Le
           </span>
         )}
         <div className="bar-spacer" />
+        <ReadingScaleControl compact />
         <button
           type="button"
           aria-pressed={!!state.flagged}

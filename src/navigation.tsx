@@ -1,12 +1,15 @@
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useState, useEffect, useRef } from 'react'
-import { Search, Moon, Sun, Menu, Download, Upload } from 'lucide-react'
+import { Search, Menu, Download, Upload } from 'lucide-react'
 import { TrackRegistry, flagship, liveTracks, isLive, liveTrack, progressPath } from './tracks'
-import { Brand, Modal } from './ui'
+import { Brand, Modal, ReadingScaleControl, ThemeSwitcher } from './ui'
 import { route, two } from './types'
 import { read, importProgress, download, validate, storageWarning } from './progress'
 import { VisualizerRegistry } from './xray'
 import { handbookChapters, handbookTracks, topicUrl, trackUrl } from './handbook/content'
+import { useGoogleAuth } from './auth/googleSync'
+import { GoogleAccountPanel } from './auth/AccountPanel'
+import type { ThemeMode } from './theme'
 
 const links = [
   ['/', 'Home'],
@@ -16,9 +19,16 @@ const links = [
   ['/x-ray', 'X-Ray Lab'],
   ['/progress', 'Progress'],
 ]
-export function Navigation({ dark, toggle }: { dark: boolean; toggle: () => void }) {
+export function Navigation({
+  theme,
+  setTheme,
+}: {
+  theme: ThemeMode
+  setTheme: (m: ThemeMode) => void
+}) {
   const [modal, open] = useState('')
   const loc = useLocation()
+  const auth = useGoogleAuth()
   useEffect(() => {
     open('')
   }, [loc])
@@ -63,23 +73,26 @@ export function Navigation({ dark, toggle }: { dark: boolean; toggle: () => void
             <span>Search</span>
             <kbd aria-hidden="true" data-key={/Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'} />
           </button>
-          <button
-            className="icon-btn theme-btn"
-            title={dark ? 'Switch to light mode' : 'Switch to dark mode'}
-            aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
-            onClick={toggle}
-          >
-            {dark ? <Sun size={19} /> : <Moon size={19} />}
-          </button>
+          <div className="desktop-theme-slot">
+            <ThemeSwitcher theme={theme} setTheme={setTheme} />
+          </div>
           <span className="divider"></span>
-          <button className="avatar" aria-label="Local profile and backups" onClick={() => open('profile')}>
-            <svg viewBox="0 0 24 24" aria-hidden>
-              <path
-                fill="currentColor"
-                fillRule="evenodd"
-                d="M5 2h2v3H5zm12 0h2v3h-2zM7 5h2v2h6V5h2v2h2v2h2v2h2v7h-2v-5h-2v5H5v-5H3v5H1v-7h2V9h2V7h2zm0 6v3h3v-3zm7 0v3h3v-3zM5 18v2H2v2h5v-4zm12 0v4h5v-2h-3v-2z"
-              />
-            </svg>
+          <button
+            className={`avatar ${auth.hasToken ? 'synced' : ''}`}
+            aria-label="Local profile and backups"
+            onClick={() => open('profile')}
+          >
+            {auth.profile?.picture ? (
+              <img src={auth.profile.picture} alt="" referrerPolicy="no-referrer" />
+            ) : (
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="currentColor"
+                  fillRule="evenodd"
+                  d="M5 2h2v3H5zm12 0h2v3h-2zM7 5h2v2h6V5h2v2h2v2h2v2h2v7h-2v-5h-2v5H5v-5H3v5H1v-7h2V9h2V7h2zm0 6v3h3v-3zm7 0v3h3v-3zM5 18v2H2v2h5v-4zm12 0v4h5v-2h-3v-2z"
+                />
+              </svg>
+            )}
           </button>
           <button aria-label="Navigation" className="icon-btn hamburger" onClick={() => open('nav')}>
             <Menu size={21} />
@@ -89,10 +102,20 @@ export function Navigation({ dark, toggle }: { dark: boolean; toggle: () => void
       {modal === 'nav' && (
         <Modal title="Navigation" onClose={close}>
           <div className="mobile-nav">{nav}</div>
+          <div className="mobile-appearance">
+            <span className="mobile-appearance-label">Appearance</span>
+            <ThemeSwitcher theme={theme} setTheme={setTheme} labeled />
+            <div className="mobile-scale-row">
+              <span>Reading text size</span>
+              <ReadingScaleControl />
+            </div>
+          </div>
         </Modal>
       )}
       {modal === 'search' && <Palette close={close} />}
-      {modal === 'profile' && <Profile close={close} initial={activeTrack?.slug} />}
+      {modal === 'profile' && (
+        <Profile close={close} initial={activeTrack?.slug} theme={theme} setTheme={setTheme} />
+      )}
     </header>
   )
 }
@@ -190,7 +213,17 @@ function Palette({ close }: { close: () => void }) {
     </Modal>
   )
 }
-function Profile({ close, initial }: { close: () => void; initial?: string }) {
+function Profile({
+  close,
+  initial,
+  theme,
+  setTheme,
+}: {
+  close: () => void
+  initial?: string
+  theme: ThemeMode
+  setTheme: (m: ThemeMode) => void
+}) {
   const file = useRef<HTMLInputElement>(null)
   const [slug, setSlug] = useState(initial || flagship.slug)
   const track = liveTrack(slug)!
@@ -199,10 +232,27 @@ function Profile({ close, initial }: { close: () => void; initial?: string }) {
   return (
     <Modal title="Your workspace" onClose={close}>
       <div className="profile">
-        <p>
-          Your completed days, quiz answers, task checklists, and bookmarks live in this browser.
-          Export a backup to continue on another device.
-        </p>
+        <GoogleAccountPanel />
+
+        <div className="workspace-section">
+          <h3>Appearance</h3>
+          <ThemeSwitcher theme={theme} setTheme={setTheme} labeled />
+          <div className="mobile-scale-row">
+            <span>Reading text size</span>
+            <ReadingScaleControl />
+          </div>
+          <p className="workspace-note">
+            Reading mode uses warm muted parchment tones and wider line spacing that many readers
+            find softer than pure white. Adjust text size and mode anytime — both are saved locally.
+          </p>
+        </div>
+
+        <div className="workspace-section">
+          <h3>Local backup</h3>
+          <p>
+            Your completed days, quiz answers, task checklists, and bookmarks live in this browser.
+            Export a backup to continue on another device.
+          </p>
         <select
           value={slug}
           onChange={(e) => {
@@ -278,6 +328,7 @@ function Profile({ close, initial }: { close: () => void; initial?: string }) {
           </div>
         )}
         <p role="status">{message}</p>
+        </div>
         <h3>Shortcuts</h3>
         {[['Search Techgrep', 'Ctrl / ⌘ K']].map(([a, b]) => (
           <div className="key-line" key={a}>

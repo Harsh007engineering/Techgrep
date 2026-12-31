@@ -51,6 +51,7 @@ import { useHandbookProgress } from './handbook/progress'
 import { HandbookDiagram } from './handbook/HandbookDiagrams'
 import { CodePlayground } from './runner/CodePlayground'
 import { highlight, renderInline } from './CodeBlock'
+import { ReadingScaleControl } from './ui'
 import { route, two } from './types'
 import './lesson.css'
 import './handbook/handbook.css'
@@ -317,7 +318,7 @@ export function HandbookTracksPage() {
             const inner = (
               <>
                 <div className="hb-track-card-top">
-                  <span className={`hb-track-icon ${isLive ? 'live' : ''}`}>
+                  <span className={`hb-track-icon ${isLive ? 'is-live' : ''}`}>
                     <TrackBadgeIcon icon={track.icon} />
                   </span>
                   <span className={isLive ? 'live' : 'planned'}>
@@ -366,11 +367,11 @@ export function HandbookTracksPage() {
             )
 
             return isLive ? (
-              <Link key={track.id} to={trackUrl(track.slug)} className="hb-track-card live">
+              <Link key={track.id} to={trackUrl(track.slug)} className="hb-track-card is-live">
                 {inner}
               </Link>
             ) : (
-              <article key={track.id} className="hb-track-card planned" aria-disabled="true">
+              <article key={track.id} className="hb-track-card is-planned" aria-disabled="true">
                 {inner}
               </article>
             )
@@ -792,6 +793,7 @@ export function HandbookTopicView() {
           </span>
         )}
         <div className="bar-spacer" />
+        <ReadingScaleControl compact />
         <button
           type="button"
           className="flag-btn"

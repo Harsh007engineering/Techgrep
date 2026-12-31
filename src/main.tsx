@@ -1,12 +1,16 @@
 import { createRoot } from 'react-dom/client'
-import { lazy, Suspense, useState, useEffect } from 'react'
+import { lazy, Suspense, useEffect, useRef } from 'react'
 import { BrowserRouter, Routes, Route, useParams, useLocation } from 'react-router-dom'
-import { liveTrack } from './tracks'
+import { flagship, liveTrack } from './tracks'
 import { two } from './types'
 import { VisualizerRegistry } from './xray'
 import { Home, Tracks, Roadmap, Progress, Missing, XRayLab, Footer } from './Pages'
 import { Navigation } from './navigation'
 import { findChapter, findTrack } from './handbook/content'
+import { applyReadScale, readStoredScale, useThemeMode } from './theme'
+import { useProgress } from './progress'
+import { useHandbookProgress } from './handbook/progress'
+import { syncWithGoogle, useGoogleAuth } from './auth/googleSync'
 import '@fontsource-variable/inter/index.css'
 import '@fontsource-variable/manrope/index.css'
 import '@fontsource/ibm-plex-mono/latin-400.css'
@@ -42,15 +46,34 @@ function TrackView() {
     </Suspense>
   )
 }
+function CloudAutoSync() {
+  const auth = useGoogleAuth()
+  const { p } = useProgress(flagship)
+  const { progress: hb } = useHandbookProgress()
+  const initialized = useRef(false)
+  useEffect(() => {
+    if (!auth.hasToken) {
+      initialized.current = false
+      return
+    }
+    if (!initialized.current) {
+      initialized.current = true
+      return
+    }
+    const timer = window.setTimeout(() => {
+      void syncWithGoogle('push')
+    }, 3000)
+    return () => window.clearTimeout(timer)
+  }, [auth.hasToken, p, hb])
+  return null
+}
+
 function App() {
-  const [dark, setDark] = useState(document.documentElement.dataset.theme === 'dark')
+  const [theme, setTheme] = useThemeMode()
   const { pathname, hash } = useLocation()
   useEffect(() => {
-    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
-    try {
-      localStorage.setItem('techgrep:theme', dark ? 'dark' : 'light')
-    } catch {}
-  }, [dark])
+    applyReadScale(readStoredScale())
+  }, [])
   useEffect(() => {
     const anchor = hash && document.getElementById(hash.slice(1))
     if (anchor) {
@@ -83,7 +106,8 @@ function App() {
   const isReader = pathname.includes('/day-') || /^\/handbook\/[^/]+\/[^/]+/.test(pathname)
   return (
     <>
-      <Navigation dark={dark} toggle={() => setDark((d) => !d)} />
+      <CloudAutoSync />
+      <Navigation theme={theme} setTheme={setTheme} />
       <Routes>
         <Route path="/" element={<Home />} />
         <Route
