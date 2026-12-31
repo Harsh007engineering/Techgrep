@@ -3,15 +3,24 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
     <meta
       name="description"
-      content="Learn full-stack web development in 90 days with complete beginner-friendly written tutorials, worked examples, practical tasks, and knowledge checks."
+      content="Learn full-stack web development with Techgrep: an interactive multi-track handbook, live code editor, and 90-day curriculum with local and Google Drive progress sync."
     />
     <link rel="icon" href="/mark.svg" type="image/svg+xml" />
     <title>Techgrep</title>
     <script>
       try {
-        document.documentElement.dataset.theme = localStorage.getItem('techgrep:theme') || 'light'
+        var t = localStorage.getItem('techgrep:theme')
+        var mode = t === 'dark' || t === 'reading' ? t : 'light'
+        document.documentElement.dataset.theme = mode
+        var m = document.querySelector('meta[name="color-scheme"]')
+        if (m) m.content = mode === 'dark' ? 'dark' : 'light'
+        var sc = Number(localStorage.getItem('techgrep:readScale'))
+        if (sc >= 0.88 && sc <= 1.3) {
+          document.documentElement.style.setProperty('--read-scale', String(sc))
+        }
       } catch {}
     </script>
   </head>

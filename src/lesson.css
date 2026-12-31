@@ -4,10 +4,11 @@
   height: 58px;
 }
 .slim .brand {
-  font-size: 21px;
+  font-size: 20px;
 }
-.slim .brand img {
-  width: 29px;
+.slim .brand-mark {
+  width: 27px;
+  height: 27px;
 }
 .lesson-shell {
   min-height: calc(100dvh - 59px);
@@ -464,7 +465,7 @@
   gap: 13px;
 }
 .prose p {
-  font-size: 15.5px;
+  font-size: calc(15.5px * var(--read-scale, 1));
   line-height: 1.74;
   color: var(--secondary);
 }
@@ -473,9 +474,23 @@
   padding-left: 20px;
   display: grid;
   gap: 8px;
-  font-size: 15px;
+  font-size: calc(15px * var(--read-scale, 1));
   line-height: 1.65;
   color: var(--secondary);
+}
+:root[data-theme='reading'] .lesson-article {
+  max-width: min(68ch, 100%);
+}
+:root[data-theme='reading'] .prose p,
+:root[data-theme='reading'] .prose-list {
+  line-height: 1.82;
+  letter-spacing: 0.002em;
+}
+:root[data-theme='reading'] .lesson-article p a,
+:root[data-theme='reading'] .prose a,
+:root[data-theme='reading'] .hb-body-p a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .prose-list li::marker {
   color: var(--accent);
@@ -669,6 +684,25 @@
 }
 :root[data-theme='dark'] .tok-tag {
   color: #ff9caa;
+}
+:root[data-theme='reading'] .tok-kw {
+  color: #6a2c70;
+}
+:root[data-theme='reading'] .tok-string {
+  color: #1e5e3b;
+}
+:root[data-theme='reading'] .tok-fn {
+  color: #1c546e;
+}
+:root[data-theme='reading'] .tok-num {
+  color: #8a430c;
+}
+:root[data-theme='reading'] .tok-comment {
+  color: #5f5344;
+  font-style: italic;
+}
+:root[data-theme='reading'] .tok-tag {
+  color: #8c2d3b;
 }
 .example-card,
 .recap-card,
@@ -1118,7 +1152,8 @@
   }
   .phase-crumb,
   .day-bar .solved,
-  .flag-btn span {
+  .flag-btn span,
+  .day-bar .read-scale-ctrl.compact {
     display: none;
   }
   .lesson-grid {

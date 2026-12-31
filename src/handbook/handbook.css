@@ -104,11 +104,11 @@
   box-shadow: var(--shadow);
   transition: border-color 0.18s, transform 0.18s;
 }
-.hb-track-card.live:hover {
+.hb-track-card.is-live:hover {
   border-color: var(--accent);
   transform: translateY(-2px);
 }
-.hb-track-card.planned {
+.hb-track-card.is-planned {
   opacity: 0.85;
 }
 .hb-track-card-top {
@@ -128,7 +128,7 @@
   color: var(--secondary);
   border: 1px solid var(--line);
 }
-.hb-track-icon.live {
+.hb-track-icon.is-live {
   background: var(--tint);
   color: var(--accent);
   border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
@@ -636,10 +636,22 @@
   color: var(--text);
 }
 .hb-body-p {
-  font-size: 15.5px;
-  line-height: 1.7;
+  font-size: calc(15.5px * var(--read-scale, 1));
+  line-height: 1.72;
   color: var(--secondary);
   margin: 8px 0;
+}
+:root[data-theme='reading'] .hb-body-p {
+  line-height: 1.84;
+  max-width: 68ch;
+}
+:root[data-theme='reading'] .hb-note,
+:root[data-theme='reading'] .hb-warning p,
+:root[data-theme='reading'] .hb-tip ul,
+:root[data-theme='reading'] .hb-objectives ul,
+:root[data-theme='reading'] .hb-revision-box ul,
+:root[data-theme='reading'] .hb-bp-list {
+  line-height: 1.75;
 }
 .hb-note {
   margin: 16px 0;
@@ -647,17 +659,17 @@
   border-left: 3px solid var(--accent);
   border-radius: 0 10px 10px 0;
   background: var(--tint);
-  font-size: 14.5px;
+  font-size: calc(14.5px * var(--read-scale, 1));
   color: var(--text);
-  line-height: 1.6;
+  line-height: 1.62;
 }
 .hb-warning {
   margin: 16px 0;
   padding: 14px 16px;
   border-left: 3px solid var(--amber);
   border-radius: 0 10px 10px 0;
-  background: color-mix(in srgb, var(--amber) 10%, var(--surface));
-  font-size: 14.5px;
+  background: var(--amber-bg);
+  font-size: calc(14.5px * var(--read-scale, 1));
   color: var(--text);
 }
 .hb-warning-title {
@@ -666,11 +678,8 @@
   gap: 7px;
   font-weight: 700;
   font-size: 13.5px;
-  color: #7c3f08;
-  margin-bottom: 5px;
-}
-:root[data-theme='dark'] .hb-warning-title {
   color: var(--amber);
+  margin-bottom: 5px;
 }
 .hb-warning p {
   margin: 0;
