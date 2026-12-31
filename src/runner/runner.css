@@ -71,12 +71,9 @@
   border-color: color-mix(in srgb, var(--green) 28%, transparent);
 }
 .runner-mode.mode-node {
-  background: color-mix(in srgb, var(--amber) 10%, var(--surface));
-  color: #7c3f08;
-  border-color: color-mix(in srgb, var(--amber) 32%, transparent);
-}
-:root[data-theme='dark'] .runner-mode.mode-node {
+  background: color-mix(in srgb, var(--amber) 12%, var(--surface));
   color: var(--amber);
+  border-color: color-mix(in srgb, var(--amber) 34%, transparent);
 }
 .runner-title {
   font-size: 13px;
@@ -91,12 +88,9 @@
   font: 600 10.5px/1 var(--mono);
   padding: 3px 6px;
   border-radius: 99px;
-  background: color-mix(in srgb, var(--amber) 16%, var(--surface));
-  color: #7c3f08;
-  border: 1px solid color-mix(in srgb, var(--amber) 35%, transparent);
-}
-:root[data-theme='dark'] .runner-edited {
+  background: color-mix(in srgb, var(--amber) 14%, var(--surface));
   color: var(--amber);
+  border: 1px solid color-mix(in srgb, var(--amber) 35%, transparent);
 }
 .runner-status {
   font: 550 11px/1 var(--mono);
@@ -202,6 +196,37 @@
   color: var(--muted);
   padding: 0 3px;
   user-select: none;
+}
+.runner-select {
+  background: transparent;
+  color: var(--text);
+  border: 0;
+  font: 550 11.5px/1 var(--mono);
+  padding: 4px 4px;
+  min-block-size: 26px;
+  cursor: pointer;
+}
+.runner-select option {
+  background: var(--surface);
+  color: var(--text);
+}
+.runner-font-select {
+  min-inline-size: 52px;
+  text-align: center;
+}
+.runner-theme-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding-inline-start: 7px;
+  padding-inline-end: 2px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--secondary);
+}
+.runner-theme-picker:hover {
+  border-color: var(--accent);
 }
 .runner-copy-wrap {
   position: relative;
@@ -462,12 +487,8 @@
 .console-line.level-warn,
 .console-line.level-alert {
   border-left-color: var(--amber);
-  color: #7c3f08;
-  background: color-mix(in srgb, var(--amber) 9%, transparent);
-}
-:root[data-theme='dark'] .console-line.level-warn,
-:root[data-theme='dark'] .console-line.level-alert {
   color: var(--amber);
+  background: var(--amber-bg);
 }
 .console-line.level-error {
   border-left-color: var(--red);

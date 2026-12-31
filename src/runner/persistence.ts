@@ -1,15 +1,26 @@
+import type { EditorThemeId } from './editorThemes'
+
 const EDITOR_PREFS_KEY = 'techgrep:editor:prefs:v1'
 const EDITOR_EDITS_KEY = 'techgrep:editor:edits:v1'
 
+const VALID_THEMES = new Set<EditorThemeId>([
+  'auto',
+  'light',
+  'parchment',
+  'one-dark',
+  'midnight',
+  'forest',
+])
+
 export interface EditorPrefs {
   fontSize: number
-  themeOverride: 'auto' | 'light' | 'dark'
+  editorTheme: EditorThemeId
   splitPct: number
 }
 
 const DEFAULT_PREFS: EditorPrefs = {
   fontSize: 13,
-  themeOverride: 'auto',
+  editorTheme: 'auto',
   splitPct: 50,
 }
 
@@ -18,11 +29,16 @@ export function loadEditorPrefs(): EditorPrefs {
     const raw = localStorage.getItem(EDITOR_PREFS_KEY)
     if (raw) {
       const p = JSON.parse(raw)
+      // Migrate legacy themeOverride ('auto' | 'light' | 'dark') cleanly
+      let editorTheme: EditorThemeId = 'auto'
+      if (VALID_THEMES.has(p.editorTheme)) editorTheme = p.editorTheme
+      else if (p.themeOverride === 'light') editorTheme = 'light'
+      else if (p.themeOverride === 'dark') editorTheme = 'one-dark'
+
       return {
         fontSize:
-          typeof p.fontSize === 'number' ? Math.min(20, Math.max(11, Math.round(p.fontSize))) : 13,
-        themeOverride:
-          p.themeOverride === 'light' || p.themeOverride === 'dark' ? p.themeOverride : 'auto',
+          typeof p.fontSize === 'number' ? Math.min(22, Math.max(11, Math.round(p.fontSize))) : 13,
+        editorTheme,
         splitPct: typeof p.splitPct === 'number' ? Math.min(72, Math.max(28, p.splitPct)) : 50,
       }
     }
@@ -66,7 +82,6 @@ export function saveEdit(key: string | undefined, files: Record<string, string>)
   try {
     const all = readAllEdits()
     all[key] = { files, updatedAt: Date.now() }
-    // Keep at most 120 saved snippets to avoid quota growth
     const entries = Object.entries(all)
     if (entries.length > 120) {
       entries.sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0))

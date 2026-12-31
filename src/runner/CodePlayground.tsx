@@ -4,13 +4,11 @@ import CodeMirror, { EditorView, keymap } from '@uiw/react-codemirror'
 import { html as htmlLang } from '@codemirror/lang-html'
 import { css as cssLang } from '@codemirror/lang-css'
 import { javascript as jsLang } from '@codemirror/lang-javascript'
-import { HighlightStyle, indentOnInput, syntaxHighlighting, foldGutter } from '@codemirror/language'
+import { indentOnInput, foldGutter } from '@codemirror/language'
 import { autocompletion } from '@codemirror/autocomplete'
 import { indentWithTab } from '@codemirror/commands'
 import { linter, lintGutter, type Diagnostic } from '@codemirror/lint'
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search'
-import { oneDark } from '@codemirror/theme-one-dark'
-import { tags } from '@lezer/highlight'
 import {
   Check,
   Code2,
@@ -23,7 +21,7 @@ import {
   Minimize2,
   Minus,
   Monitor,
-  Moon,
+  Palette,
   Play,
   Plus,
   RotateCcw,
@@ -33,12 +31,18 @@ import {
   Smartphone,
   Sparkles,
   Square,
-  Sun,
   Terminal,
   Trash2,
   X,
 } from 'lucide-react'
 import type { RunSpec } from '../handbook/types'
+import { useThemeMode } from '../theme'
+import {
+  EDITOR_THEME_OPTIONS,
+  buildEditorThemeExtension,
+  resolveEditorTheme,
+  type EditorThemeId,
+} from './editorThemes'
 import { buildWebSrcDoc, type ConsoleEntry } from './buildSrcDoc'
 import { createSeedSchoolDb, type MongoDbState } from './mongoEngine'
 import { MongoWorkerClient } from './mongoClient'
@@ -56,34 +60,7 @@ import {
 } from './persistence'
 import './runner.css'
 
-/** High-contrast light syntax highlight theme (WCAG AA >= 4.5:1 on white). */
-const accessibleLightHighlight = syntaxHighlighting(
-  HighlightStyle.define([
-    { tag: [tags.keyword, tags.operatorKeyword, tags.controlKeyword], color: '#1d4ed8' },
-    { tag: [tags.string, tags.character], color: '#046c4e' },
-    { tag: [tags.regexp, tags.escape, tags.special(tags.string)], color: '#b53200' },
-    { tag: [tags.number, tags.bool, tags.null, tags.atom], color: '#7c2d12' },
-    { tag: [tags.comment, tags.lineComment, tags.blockComment], color: '#5b6472', fontStyle: 'italic' },
-    { tag: [tags.tagName, tags.propertyName], color: '#1e40af' },
-    { tag: [tags.attributeName], color: '#9a3412' },
-    { tag: [tags.className, tags.typeName], color: '#6d28d9' },
-    { tag: [tags.definition(tags.variableName), tags.function(tags.variableName)], color: '#0f172a' },
-  ]),
-)
-
-function useSiteIsDark() {
-  const [dark, setDark] = useState(
-    () => typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark',
-  )
-  useEffect(() => {
-    const obs = new MutationObserver(() => {
-      setDark(document.documentElement.dataset.theme === 'dark')
-    })
-    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
-    return () => obs.disconnect()
-  }, [])
-  return dark
-}
+const FONT_SIZE_OPTIONS = [11, 12, 13, 14, 15, 16, 18, 20, 22]
 
 const MODE_LABELS = {
   web: { label: 'HTML / CSS / JS', hint: 'Sandboxed Live Preview' },
@@ -136,7 +113,7 @@ export function CodePlayground({
   compact?: boolean
   fullHeight?: boolean
 }) {
-  const siteDark = useSiteIsDark()
+  const [siteMode] = useThemeMode()
   const runIdPrefix = useId()
   const activeRunId = useRef('')
   const iframeRef = useRef<HTMLIFrameElement>(null)
@@ -151,9 +128,7 @@ export function CodePlayground({
   const restored = useMemo(() => loadSavedEdit(effectivePersistKey), [effectivePersistKey])
 
   const [fontSize, setFontSize] = useState(initialPrefs.fontSize)
-  const [themeOverride, setThemeOverride] = useState<'auto' | 'light' | 'dark'>(
-    initialPrefs.themeOverride,
-  )
+  const [editorTheme, setEditorTheme] = useState<EditorThemeId>(initialPrefs.editorTheme)
   const [splitPct, setSplitPct] = useState(initialPrefs.splitPct)
   const [fullscreen, setFullscreen] = useState(false)
   const [showShortcuts, setShowShortcuts] = useState(false)
@@ -161,7 +136,11 @@ export function CodePlayground({
   const [formatStatus, setFormatStatus] = useState<'' | 'Formatting…' | 'Formatted' | 'Format error'>('')
   const [runStatus, setRunStatus] = useState<RunStatus>({ state: 'idle' })
 
-  const dark = themeOverride === 'auto' ? siteDark : themeOverride === 'dark'
+  const activeTheme = useMemo(
+    () => resolveEditorTheme(editorTheme, siteMode),
+    [editorTheme, siteMode],
+  )
+  const dark = activeTheme.dark
 
   // Editable code buffers (initialized from persisted edit if present)
   const startFiles = restored || originalFiles
@@ -541,17 +520,21 @@ export function CodePlayground({
 
   const adjustFont = (delta: number) => {
     setFontSize((cur) => {
-      const next = Math.min(20, Math.max(11, cur + delta))
+      const next = Math.min(22, Math.max(11, cur + delta))
       saveEditorPrefs({ fontSize: next })
       return next
     })
   }
 
-  const cycleTheme = () => {
-    const order: ('auto' | 'light' | 'dark')[] = ['auto', 'light', 'dark']
-    const next = order[(order.indexOf(themeOverride) + 1) % order.length]
-    setThemeOverride(next)
-    saveEditorPrefs({ themeOverride: next })
+  const pickFontSize = (size: number) => {
+    const next = Math.min(22, Math.max(11, Math.round(size)))
+    setFontSize(next)
+    saveEditorPrefs({ fontSize: next })
+  }
+
+  const pickEditorTheme = (next: EditorThemeId) => {
+    setEditorTheme(next)
+    saveEditorPrefs({ editorTheme: next })
   }
 
   const editorExtensions = useMemo(() => {
@@ -602,7 +585,7 @@ export function CodePlayground({
           },
         },
       ]),
-      ...(dark ? [oneDark] : [accessibleLightHighlight]),
+      ...buildEditorThemeExtension(activeTheme),
     ]
 
     if (spec.mode === 'web') {
@@ -627,7 +610,7 @@ export function CodePlayground({
       ]
     }
     return [jsLang({ jsx: false }), autocompletion(), lintGutter(), jsLinter, ...shared]
-  }, [spec.mode, webTab, nodeEntry, dark, fontSize, execute, doFormat])
+  }, [spec.mode, webTab, nodeEntry, activeTheme, fontSize, execute, doFormat])
 
   const onTabKeyDown = (
     e: React.KeyboardEvent<HTMLDivElement>,
@@ -852,7 +835,7 @@ export function CodePlayground({
             {spec.mode === 'mongo' ? 'Reset DB' : 'Reset'}
           </button>
 
-          <div className="runner-tool-group" role="group" aria-label="Editor appearance">
+          <div className="runner-tool-group" role="group" aria-label="Editor text size controls">
             <button
               type="button"
               className="runner-icon-btn"
@@ -862,9 +845,22 @@ export function CodePlayground({
             >
               <Minus size={12} />
             </button>
-            <span className="runner-font-readout" aria-label={`Font size ${fontSize} pixels`}>
-              {fontSize}px
-            </span>
+            <select
+              className="runner-select runner-font-select"
+              aria-label="Editor text size"
+              title="Select editor text size"
+              value={fontSize}
+              onChange={(e) => pickFontSize(Number(e.target.value))}
+            >
+              {FONT_SIZE_OPTIONS.map((sz) => (
+                <option key={sz} value={sz}>
+                  {sz}px
+                </option>
+              ))}
+              {!FONT_SIZE_OPTIONS.includes(fontSize) && (
+                <option value={fontSize}>{fontSize}px</option>
+              )}
+            </select>
             <button
               type="button"
               className="runner-icon-btn"
@@ -874,15 +870,25 @@ export function CodePlayground({
             >
               <Plus size={12} />
             </button>
-            <button
-              type="button"
-              className="runner-icon-btn"
-              onClick={cycleTheme}
-              aria-label={`Editor theme: ${themeOverride}. Click to change`}
-              title={`Editor theme: ${themeOverride}`}
+          </div>
+
+          <label className="runner-theme-picker" title="Editor background theme">
+            <Palette size={13} aria-hidden="true" />
+            <select
+              className="runner-select"
+              aria-label="Editor theme"
+              value={editorTheme}
+              onChange={(e) => pickEditorTheme(e.target.value as EditorThemeId)}
             >
-              {dark ? <Moon size={13} /> : <Sun size={13} />}
-            </button>
+              {EDITOR_THEME_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="runner-tool-group" role="group" aria-label="Editor view">
             <button
               type="button"
               className="runner-icon-btn"
@@ -1035,7 +1041,11 @@ export function CodePlayground({
             </form>
           )}
 
-          <div className="runner-editor-wrap">
+          <div
+            className="runner-editor-wrap"
+            data-editor-theme={activeTheme.id}
+            style={{ background: activeTheme.bg }}
+          >
             <CodeMirror
               value={currentEditorVal}
               theme="none"
