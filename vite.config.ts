@@ -4,7 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 
 const headers = {
   'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'no-referrer',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
   'X-Frame-Options': 'SAMEORIGIN',
 }
 export default defineConfig({

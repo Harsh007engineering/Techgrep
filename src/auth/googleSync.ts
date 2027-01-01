@@ -462,8 +462,21 @@ export async function signInWithGoogle(reconnect = false): Promise<void> {
     })
 
     const profile = await fetchProfile()
-    writeMeta({ profile, driveFileId, lastSyncedAt: state.lastSyncedAt || undefined })
-    emit({ profile, hasToken: true, status: 'syncing', error: null })
+    if (state.profile && state.profile.sub !== profile.sub) {
+      driveFileId = undefined
+    }
+    writeMeta({
+      profile,
+      driveFileId,
+      lastSyncedAt: state.profile?.sub === profile.sub ? state.lastSyncedAt || undefined : undefined,
+    })
+    emit({
+      profile,
+      hasToken: true,
+      lastSyncedAt: state.profile?.sub === profile.sub ? state.lastSyncedAt : null,
+      status: 'syncing',
+      error: null,
+    })
     await syncWithGoogle('merge')
   } catch (err) {
     emit({
