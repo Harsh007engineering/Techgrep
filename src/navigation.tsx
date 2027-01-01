@@ -7,8 +7,8 @@ import { route, two } from './types'
 import { read, importProgress, download, validate, storageWarning } from './progress'
 import { VisualizerRegistry } from './xray'
 import { handbookChapters, handbookTracks, topicUrl, trackUrl } from './handbook/content'
-import { useGoogleAuth } from './auth/googleSync'
-import { GoogleAccountPanel } from './auth/AccountPanel'
+import { signInWithGoogle, useGoogleAuth } from './auth/googleSync'
+import { GoogleAccountPanel, GoogleIcon } from './auth/AccountPanel'
 import type { ThemeMode } from './theme'
 
 const links = [
@@ -77,6 +77,27 @@ export function Navigation({
             <ThemeSwitcher theme={theme} setTheme={setTheme} />
           </div>
           <span className="divider"></span>
+          {auth.configured && (!auth.profile || !auth.hasToken) && (
+            <button
+              type="button"
+              className="header-signin"
+              disabled={auth.status === 'loading' || auth.status === 'syncing'}
+              aria-label={auth.profile ? 'Reconnect Google account' : 'Sign in with Google'}
+              onClick={async () => {
+                const ok = await signInWithGoogle(!!auth.profile)
+                if (!ok) open('profile')
+              }}
+            >
+              <GoogleIcon size={14} />
+              <span>
+                {auth.status === 'loading' || auth.status === 'syncing'
+                  ? 'Connecting…'
+                  : auth.profile
+                    ? 'Reconnect'
+                    : 'Sign in'}
+              </span>
+            </button>
+          )}
           <button
             className={`avatar ${auth.hasToken ? 'synced' : ''}`}
             aria-label="Local profile and backups"

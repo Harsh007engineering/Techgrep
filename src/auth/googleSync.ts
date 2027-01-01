@@ -425,13 +425,13 @@ export async function syncWithGoogle(mode: 'merge' | 'push' | 'pull' = 'merge'):
   }
 }
 
-export async function signInWithGoogle(reconnect = false): Promise<void> {
+export async function signInWithGoogle(reconnect = false): Promise<boolean> {
   if (!CLIENT_ID) {
     emit({
       status: 'unconfigured',
       error: 'Google Sign-In needs VITE_GOOGLE_CLIENT_ID configured first. See docs/GOOGLE_SYNC_SETUP.md.',
     })
-    return
+    return false
   }
   emit({ status: 'loading', error: null, notice: null })
   try {
@@ -478,12 +478,14 @@ export async function signInWithGoogle(reconnect = false): Promise<void> {
       error: null,
     })
     await syncWithGoogle('merge')
+    return state.status !== 'error'
   } catch (err) {
     emit({
       status: state.profile ? 'token-expired' : 'signed-out',
       hasToken: false,
       error: (err as Error).message,
     })
+    return false
   }
 }
 
