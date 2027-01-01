@@ -208,7 +208,8 @@ export function Footer() {
   return (
     <footer className="wrap footer">
       <Brand />
-      <span>Progress saved locally</span>
+      <span>Progress saved locally · optional Google sync</span>
+      <Link to="/privacy">Privacy Policy</Link>
       <Link to="/progress">
         Manage progress
         <ChevronRight size={14} />

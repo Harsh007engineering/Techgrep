@@ -508,10 +508,21 @@ summary {
 }
 .google-privacy {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
+  flex-wrap: wrap;
   gap: 5px;
   font-size: 11.5px;
+  line-height: 1.5;
   color: var(--muted);
+}
+.google-privacy svg {
+  flex: none;
+  margin-top: 2px;
+}
+.google-privacy a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .google-msg {
   font-size: 12.5px;
@@ -989,7 +1000,8 @@ kbd {
 }
 .footer {
   border-top: 1px solid var(--line);
-  gap: 20px;
+  flex-wrap: wrap;
+  gap: 14px 20px;
   padding: 27px 0 30px;
   color: var(--muted);
   font-size: 13px;
@@ -1761,6 +1773,48 @@ body:has(dialog[open]) {
   .mastery-head h3 {
     width: 100%;
   }
+}
+.privacy-doc {
+  max-width: 780px;
+  font-size: calc(15.5px * var(--read-scale, 1));
+  line-height: 1.72;
+}
+.privacy-updated {
+  color: var(--muted);
+  font-size: 13px;
+  margin: -18px 0 28px;
+}
+.privacy-doc section {
+  padding-top: 22px;
+  margin-top: 22px;
+  border-top: 1px solid var(--line);
+}
+.privacy-doc h2 {
+  font-size: 20px;
+  margin-bottom: 10px;
+  color: var(--text);
+}
+.privacy-doc p,
+.privacy-doc li {
+  color: var(--text);
+  margin-bottom: 10px;
+}
+.privacy-doc ul {
+  padding-left: 22px;
+  margin: 8px 0 12px;
+}
+.privacy-doc a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.privacy-doc code {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 0.9em;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 1px 6px;
 }
 @media (prefers-reduced-motion: reduce) {
   *,

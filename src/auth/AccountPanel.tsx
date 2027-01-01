@@ -1,4 +1,5 @@
 import { Cloud, CloudOff, Download, LogOut, RefreshCw, ShieldCheck } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import {
   signInWithGoogle,
   signOutGoogle,
@@ -102,6 +103,12 @@ export function GoogleAccountPanel() {
             </svg>
             {busy ? 'Connecting…' : 'Sign in with Google'}
           </button>
+          <p className="google-privacy">
+            <ShieldCheck size={13} />
+            <span>
+              Uses Drive App Data only. <Link to="/privacy">Privacy Policy</Link>
+            </span>
+          </p>
         </div>
       )}
 
@@ -168,8 +175,11 @@ export function GoogleAccountPanel() {
             </button>
           </div>
           <p className="google-privacy">
-            <ShieldCheck size={13} /> Saved privately in your Drive App Data folder. Access tokens
-            stay in memory only.
+            <ShieldCheck size={13} />
+            <span>
+              Saved privately in your Drive App Data folder. Access tokens stay in memory only.{' '}
+              <Link to="/privacy">Privacy Policy</Link>
+            </span>
           </p>
         </div>
       )}

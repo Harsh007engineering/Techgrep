@@ -5,6 +5,7 @@ import { flagship, liveTrack } from './tracks'
 import { two } from './types'
 import { VisualizerRegistry } from './xray'
 import { Home, Tracks, Roadmap, Progress, Missing, XRayLab, Footer } from './Pages'
+import PrivacyPage from './PrivacyPage'
 import { Navigation } from './navigation'
 import { findChapter, findTrack } from './handbook/content'
 import { applyReadScale, readStoredScale, useThemeMode } from './theme'
@@ -90,6 +91,7 @@ function App() {
       '/progress': 'Your progress',
       '/tracks': 'Learning tracks',
       '/x-ray': 'X-Ray Lab',
+      '/privacy': 'Privacy Policy',
     }
     const hbTrack = area === 'handbook' && slug ? findTrack(slug) : undefined
     const hbTopic = area === 'handbook' && day ? findChapter(day) : area === 'handbook' && slug && !hbTrack ? findChapter(slug) : undefined
@@ -145,6 +147,7 @@ function App() {
         <Route path="/tracks" element={<Tracks />} />
         <Route path="/tracks/:slug/:day?" element={<TrackView />} />
         <Route path="/progress" element={<Progress />} />
+        <Route path="/privacy" element={<PrivacyPage />} />
         <Route path="/x-ray/:id?" element={<XRayLab />} />
         <Route path="*" element={<Missing />} />
       </Routes>
